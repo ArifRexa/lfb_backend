@@ -221,8 +221,11 @@ class GetBadgesTool(BaseTool):
             qs = qs.filter(resolved_at__isnull=True)
 
         if user_id:
-            # Match owner OR routed_to (multi-user spec routing)
-            qs = qs.filter(Q(owner_id=user_id) | Q(routed_to__id=user_id)).distinct()
+            qs = qs.filter(
+                Q(owner_id=user_id)
+                | Q(routed_to__id=user_id)
+                | Q(escalated_to_id=user_id)
+            ).distinct()
 
         if object_type:
             cts = _resolve_object_types(object_type)
@@ -243,10 +246,14 @@ class GetBadgesTool(BaseTool):
 
         from ai_agents.services.badge_rules import get_rule_metadata
 
+        from ai_agents.serializers import compute_viewer_relationship
+
         capped = max(1, min(int(limit or 25), 100))
         badges = []
+        acting_user = get_acting_user()
         for b in qs.order_by("-created_at")[:capped]:
             meta = get_rule_metadata(b.rule_key)
+            viewer_rel, viewer_label = compute_viewer_relationship(b, acting_user)
             badges.append({
                 "id": b.id,
                 "badge_type": b.badge_type,
@@ -268,6 +275,8 @@ class GetBadgesTool(BaseTool):
                 "escalated_at": str(b.escalated_at) if b.escalated_at else None,
                 "escalated_to": b.escalated_to.name if b.escalated_to else None,
                 "escalated_to_id": b.escalated_to_id,
+                "viewer_relationship": viewer_rel,
+                "viewer_relationship_label": viewer_label,
                 "hours_open": round(b.hours_open, 1),
                 "suggested_action": b.suggested_action or None,
                 "created_at": str(b.created_at),
@@ -327,7 +336,9 @@ class GetBadgeCountTool(BaseTool):
         qs = Badge.objects.filter(resolved_at__isnull=True)
         if user_id:
             qs = qs.filter(
-                Q(owner_id=user_id) | Q(routed_to__id=user_id)
+                Q(owner_id=user_id)
+                | Q(routed_to__id=user_id)
+                | Q(escalated_to_id=user_id)
             ).distinct()
 
         counts = qs.aggregate(

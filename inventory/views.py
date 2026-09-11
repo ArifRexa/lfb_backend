@@ -6,6 +6,7 @@ from django.db import transaction
 from django.db.models import Case, F, IntegerField, Prefetch, Q, Sum, Value, When
 from django.db.models.aggregates import Count
 from django.db.models.functions import Coalesce, JSONObject
+from django.utils import timezone
 from django.utils.decorators import method_decorator
 from django.views.decorators.cache import cache_page
 from drf_spectacular.types import OpenApiTypes
@@ -24,11 +25,12 @@ from app.utils.pagination import (
     StandardCursorPagination,
     StandardPagination,
 )
-from app.utils.views import BaseModelViewSet
+from app.utils.views import BaseModelViewSet, ExportMixin
 from inventory.constants import shirt_size_order_case
 from inventory.filters import (
     FinishedProductFilterSet,
     InventoryLocationFilterSet,
+    InventoryReservationFilterSet,
     ProductFilterSet,
     ProductVariantFilterSet,
     StockMovementFilterSet,
@@ -42,6 +44,7 @@ from inventory.integration.shopify import (
 from inventory.models import (
     FinishedProduct,
     InventoryLocation,
+    InventoryReservation,
     Location,
     Product,
     StockMovement,
@@ -49,6 +52,8 @@ from inventory.models import (
 from inventory.serializers import (
     FinishedProductSerializer,
     InventoryLocationSerializer,
+    InventoryReservationSerializer,
+    ListFinishedProductSerializer,
     ListProductSerializer,
     LocationSerializer,
     ProductImageUploadSerializer,
@@ -124,18 +129,15 @@ class ProductViewSet(BaseModelViewSet):
         "reserved_quantity",
         "count_children",
     ]
-
-    def get_queryset(self):
-        if self.action == "list":
-            return (
-                Product.objects.filter(parent__isnull=True)
-                .with_parent_list_annotations()
-                .annotate(count_children=F("count_variant"))
-                .select_related("client", "supplier")
-            )
-
-        qs = super().get_queryset()
-        return qs
+    ordering_field_map = {
+        "total_quantity": "aggregated_total_quantity",
+    }
+    action_querysets = {
+        "list": Product.objects.with_parent_list_annotations()
+        .filter(parent__isnull=True)
+        .annotate(count_children=F("count_variant"))
+        .select_related("client", "supplier"),
+    }
 
     @decorators.action(
         methods=["put"],
@@ -189,8 +191,8 @@ class ProductViewSet(BaseModelViewSet):
     )
     def list_mini(self, request: Request, *args, **kwargs) -> Response:
         queryset = self.filter_queryset(
-            Product.objects.filter(parent__isnull=True)
-            .with_parent_list_annotations()
+            Product.objects.with_parent_list_annotations()
+            .filter(parent__isnull=True)
             .select_related("supplier")
         )
         pagination_type = request.query_params.get("pagination_type", "").lower()
@@ -575,26 +577,6 @@ class InventoryLocationViewSet(BaseModelViewSet):
         "lfb_locations": LocationSerializer,
     }
 
-    def create(self, request: Request, *args, **kwargs) -> Response:
-        if self.action == "create":
-            raise APIException("Use POST:StockMovement please")
-        return super().create(request=request, *args, **kwargs)
-
-    def partial_update(self, request: Request, *args, **kwargs) -> Response:
-        if self.action == "partial_update":
-            raise APIException("Use POST:StockMovement please")
-        return super().partial_update(request=request, *args, **kwargs)
-
-    def update(self, request: Request, *args, **kwargs) -> Response:
-        if self.action == "update":
-            raise APIException("Use POST:StockMovement please")
-        return super().update(request=request, *args, **kwargs)
-
-    def destroy(self, request: Request, *args, **kwargs) -> Response:
-        if self.action == "destroy":
-            raise APIException("Use POST:StockMovement please")
-        return super().destroy(request, *args, **kwargs)
-
     @extend_schema(
         parameters=[
             OpenApiParameter(
@@ -748,6 +730,41 @@ class StockMovementViewSet(BaseModelViewSet):
     filterset_class = StockMovementFilterSet
 
 
+class InventoryReservationViewSet(BaseModelViewSet):
+    """Read-only ledger of location-level holds (restock / CO) and PO incoming.
+
+    Rows are created and closed by the reservation service as suggestions,
+    customer orders, and purchase orders move through their lifecycles.
+    """
+
+    serializer_class = InventoryReservationSerializer
+    queryset = InventoryReservation.objects.select_related(
+        "inventory_location__location",
+        "product",
+        "restock_suggestion_item__restock_suggestion",
+        "customer_order_item__order",
+        "purchase_order_item__order",
+    ).all()
+    http_method_names = ["get"]
+    filterset_class = InventoryReservationFilterSet
+    search_fields = [
+        "product__name",
+        "product__sku",
+        "product__display_name",
+        "note",
+        "inventory_location__location__name",
+    ]
+    ordering_fields = [
+        "id",
+        "quantity",
+        "kind",
+        "status",
+        "created_at",
+        "updated_at",
+        "released_at",
+    ]
+
+
 class ShopifyInventoryWebhookView(APIView):
     permission_classes = [AllowAny]
     authentication_classes = []
@@ -823,14 +840,43 @@ class ShopifyInventoryWebhookView(APIView):
         return get_access_token(store_code)
 
 
-class FinishedProductViewSet(BaseModelViewSet):
+class FinishedProductViewSet(BaseModelViewSet, ExportMixin):
     serializer_class = FinishedProductSerializer
     queryset = FinishedProduct.objects.prefetch_related("inventory_locations").alias(
         _name=Case(
             When(display_name=Value(""), then=F("name")),
             default=F("display_name"),
-        )
+        ),
     )
+    action_querysets = {
+        "list": FinishedProduct.objects.alias(
+            _name=Case(
+                When(display_name=Value(""), then=F("name")),
+                default=F("display_name"),
+            ),
+        ).only(
+            "id",
+            "name",
+            "display_name",
+            "sku",
+            "image",
+            "unit_weight",
+            "color",
+            "client",
+            "company",
+            "parent",
+            "created_at",
+            "updated_at",
+            "unit_cost",
+            "unit_price",
+            "minimum_order_quantity",
+            "reserved_quantity",
+            "total_quantity",
+        )
+    }
+    action_serializers = {
+        "list": ListFinishedProductSerializer,
+    }
     ordering = ["_name"]
     filterset_class = FinishedProductFilterSet
     search_fields = [
@@ -840,6 +886,22 @@ class FinishedProductViewSet(BaseModelViewSet):
         "display_name",
         "additional_info__toast_product_identifier",
     ]
+    ordering_fields = [
+        "_name",
+        "unit_cost",
+        "unit_price",
+        "created_at",
+        "updated_at",
+        "total_quantity",
+        "reserved_quantity",
+        "company",
+        "client",
+    ]
+    ordering_field_map = {
+        "name": "_name",
+        "client": "client__name",
+        "company": "company__name",
+    }
 
     def get_queryset(self):
         qs = super().get_queryset()
@@ -855,3 +917,61 @@ class FinishedProductViewSet(BaseModelViewSet):
         ]:
             qs = qs.filter(Q(client=user) | Q(company=user.company))
         return qs
+
+    @decorators.action(detail=False, methods=["get"], url_path="export/xlsx")
+    def export_xlsx(self, request):
+        queryset = self.filter_queryset(self.get_queryset())
+        return super().export_xlsx(
+            request,
+            queryset=queryset,
+            columns=[
+                "id",
+                "name",
+                "display_name",
+                "sku",
+                "color",
+                "parent__name",
+                "parent__sku",
+                "client__name",
+                "company__name",
+                "unit_cost",
+                "unit_price",
+                "unit_weight",
+                "minimum_order_quantity",
+                "total_quantity",
+                "reserved_quantity",
+                "additional_info__toast_product_identifier",
+                "is_active",
+                "created_at",
+                "updated_at",
+            ],
+            rename_columns={
+                "id": "ID",
+                "name": "Name",
+                "display_name": "Display Name",
+                "sku": "SKU",
+                "color": "Color",
+                "parent__name": "Variant/Size",
+                "parent__sku": "Variant/Size SKU",
+                "client__name": "Client",
+                "company__name": "Company",
+                "unit_cost": "Unit Cost",
+                "unit_price": "Unit Price",
+                "unit_weight": "Unit Weight",
+                "minimum_order_quantity": "Minimum Order Quantity",
+                "total_quantity": "Total Quantity",
+                "reserved_quantity": "Reserved Quantity",
+                "additional_info__toast_product_identifier": "Toast Product Identifier",
+                "is_active": "Active",
+                "created_at": "Created At",
+                "updated_at": "Updated At",
+            },
+            ordered_column=[
+                "id",
+                "name",
+                "display_name",
+                "sku",
+                "client__name",
+            ],
+            filename=f"Finished Products {timezone.now()}",
+        )

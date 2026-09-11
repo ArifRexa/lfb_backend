@@ -12,7 +12,6 @@ from environs import Env
 from app.tasks import send_gmail_emails
 from client.constants import RestockSuggestionStatusChoices
 from client.models import RestockSuggestion
-from client.schemas import RestockSuggestionItem, RestockSuggestionItemList
 from client.services.restock_suggestion import build_restock_action_url
 
 env = Env()
@@ -20,9 +19,7 @@ env.read_env()
 
 logger = logging.getLogger(__name__)
 
-RESTOCK_SUGGESTION_EMAIL_RECIPIENTS_OVERRIDE = env.list(
-    "RESTOCK_SUGGESTION_EMAIL_RECIPIENTS_OVERRIDE", default=[]
-)
+EMAIL_RECIPIENTS_OVERRIDE = env.list("EMAIL_RECIPIENTS_OVERRIDE", default=[])
 
 DISPLAYED_ITEM_LIMIT = 12
 RESTOCK_EMAIL_TEMPLATE = "client/email/restock_report.html"
@@ -56,18 +53,25 @@ def _positive_quantity(value) -> bool:
         return False
 
 
-def _suggestions_by_product(restock_suggestion) -> dict[str, dict]:
+def _suggestion_items(restock_suggestion) -> list:
+    """Ordered ``RestockSuggestionItem`` rows (uses the prefetch when present)."""
+    if not getattr(restock_suggestion, "pk", None):
+        return []
+    return list(restock_suggestion.items.all())
+
+
+def _suggestions_by_product(restock_suggestion) -> dict[str, object]:
     suggestions = {}
-    for row in getattr(restock_suggestion, "items", []) or []:
-        product_name = str(row.get("product_name") or "").strip()
+    for item in _suggestion_items(restock_suggestion):
+        product_name = str(item.product_name or "").strip()
         if product_name:
-            suggestions[product_name.casefold()] = row
+            suggestions[product_name.casefold()] = item
     return suggestions
 
 
 def _restock_email_recipients(client) -> list[str]:
     """Return override recipients when configured, otherwise the client's email."""
-    override = RESTOCK_SUGGESTION_EMAIL_RECIPIENTS_OVERRIDE
+    override = EMAIL_RECIPIENTS_OVERRIDE
     if override:
         return override
     return [client.email]
@@ -87,16 +91,18 @@ def build_restock_email(
     restock_date = getattr(restock_suggestion, "date", None) or timezone.localdate()
     header_period = f"{restock_date.strftime('%B')} {restock_date.day}"
 
-    items = RestockSuggestionItemList.model_validate(restock_suggestion.items)
+    items = _suggestion_items(restock_suggestion)
 
     active_items = sorted(
-        list[RestockSuggestionItem](filter(lambda x: x.is_active, items)),
-        key=lambda x: x.quantity_suggested,
+        (item for item in items if item.is_active),
+        key=lambda x: int(x.quantity_suggested or 0),
         reverse=True,
     )
 
-    total_qty_sold = sum(item.quantity_sold for item in items)
-    total_qty_suggested = sum(item.quantity_suggested for item in active_items)
+    total_qty_sold = sum(int(item.quantity_sold or 0) for item in items)
+    total_qty_suggested = sum(
+        int(item.quantity_suggested or 0) for item in active_items
+    )
 
     display_items = []
     for item in active_items:
@@ -117,7 +123,7 @@ def build_restock_email(
         "header_period": header_period,
         "report_reference": report_reference,
         "total_qty_sold": total_qty_sold,
-        "count_sold_sku": len(items.root),
+        "count_sold_sku": len(items),
         "total_qty_suggested": total_qty_suggested,
         "display_items": display_items,
         "count_suggested_items": len(active_items),
@@ -132,9 +138,7 @@ def build_restock_email(
         body=html_body,
         from_email=settings.DEFAULT_FROM_EMAIL,
         to=recipients,
-        cc=["warehouse@wearelfb.com"]
-        if not RESTOCK_SUGGESTION_EMAIL_RECIPIENTS_OVERRIDE
-        else [],
+        cc=["warehouse@wearelfb.com"] if not EMAIL_RECIPIENTS_OVERRIDE else [],
     )
     email.content_subtype = "html"
     return email
@@ -189,10 +193,10 @@ def _week_key_from_store_info(restock_suggestion) -> str | None:
 
 def _items_from_restock_suggestion(restock_suggestion) -> dict:
     items = {}
-    for row in getattr(restock_suggestion, "items", []) or []:
-        product_name = str(row.get("product_name") or "").strip()
+    for item in _suggestion_items(restock_suggestion):
+        product_name = str(item.product_name or "").strip()
         if product_name:
-            items[product_name] = row.get("quantity_sold")
+            items[product_name] = item.quantity_sold
     return items
 
 
@@ -273,9 +277,7 @@ def build_low_quantity_rejection_email(restock_suggestion: RestockSuggestion):
         body=html_body,
         from_email=settings.DEFAULT_FROM_EMAIL,
         to=recipients,
-        cc=["warehouse@wearelfb.com"]
-        if not RESTOCK_SUGGESTION_EMAIL_RECIPIENTS_OVERRIDE
-        else [],
+        cc=["warehouse@wearelfb.com"] if not EMAIL_RECIPIENTS_OVERRIDE else [],
     )
     email.content_subtype = "html"
     return email
@@ -308,9 +310,7 @@ def build_auto_reject_missed_restock_email(restock_suggestion: RestockSuggestion
         body=html_body,
         from_email=settings.DEFAULT_FROM_EMAIL,
         to=recipients,
-        cc=["warehouse@wearelfb.com"]
-        if not RESTOCK_SUGGESTION_EMAIL_RECIPIENTS_OVERRIDE
-        else [],
+        cc=["warehouse@wearelfb.com"] if not EMAIL_RECIPIENTS_OVERRIDE else [],
     )
     email.content_subtype = "html"
     return email
@@ -346,9 +346,7 @@ def build_restock_followup_email(restock_suggestion: RestockSuggestion):
         body=html_body,
         from_email=settings.DEFAULT_FROM_EMAIL,
         to=recipients,
-        cc=["warehouse@wearelfb.com"]
-        if not RESTOCK_SUGGESTION_EMAIL_RECIPIENTS_OVERRIDE
-        else [],
+        cc=["warehouse@wearelfb.com"] if not EMAIL_RECIPIENTS_OVERRIDE else [],
     )
     email.content_subtype = "html"
     return email

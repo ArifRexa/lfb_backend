@@ -25,6 +25,7 @@ class ShipmentStatusChoices(models.TextChoices):
     OUT_FOR_DELIVERY = "out_for_delivery", "Out for Delivery"
     DELIVERED = "delivered", "Delivered"
     RETURNED = "returned", "Returned"
+    CANCELED = "canceled", "Canceled"
 
 
 class ClientBillingTypeChoices(models.TextChoices):
@@ -43,6 +44,15 @@ class RestockSuggestionStatusChoices(models.TextChoices):
     CLIENT_APPROVED = "client_approved", "Approved by Client"
     APPROVED = "approved", "Approved by LFB"
     REJECTED = "rejected", "Rejected"
+
+
+class RestockRejectReasonChoices(models.TextChoices):
+    OUT_OF_STOCK = "out_of_stock", "Out of stock"
+    CLIENT_REJECTED = "client_rejected", "Rejected by client"
+    OVERSTOCK = "overstock", "Overstock"
+    DISCONTINUED = "discontinued", "Discontinued"
+    NOT_IN_SCOUT = "not_in_scout", "Not in Scout"
+    LFB_REJECTED = "lfb_rejected", "Rejected by LFB"
 
 
 class ClientRevenueTypeChoices(models.TextChoices):

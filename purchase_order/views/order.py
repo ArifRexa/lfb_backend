@@ -34,22 +34,11 @@ from purchase_order.services.invoice_matching import InvoiceMatchingService
 
 class OrderViewSet(BaseModelViewSet, ExportMixin):
     queryset = (
-        Order.objects.select_related(
+        Order.objects.with_items()
+        .select_related(
             "vendor",
         )
         .prefetch_related(
-            Prefetch(
-                "items",
-                OrderItem.objects.select_related(
-                    "client_order_item",
-                    "client_order_item__order",
-                    "client_order_item__order__project",
-                    "client_order_item__order__project__client",
-                    "product",
-                    "product__parent",
-                    "client",
-                ),
-            ),
             Prefetch(
                 "vendor_services",
                 queryset=OrderVendorService.objects.filter(

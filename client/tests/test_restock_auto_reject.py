@@ -8,7 +8,7 @@ from django.test import TestCase
 from django.utils import timezone
 
 from client.constants import RestockSuggestionStatusChoices
-from client.models import RestockSuggestion
+from client.models import RestockSuggestion, RestockSuggestionItem
 from client.services.restock_suggestion import (
     auto_reject_unapproved_restock_suggestions,
 )
@@ -16,7 +16,8 @@ from client.services.sales_report_email import (
     build_auto_reject_missed_restock_email,
 )
 from inventory.constants import VariantTypeChoices
-from inventory.models import FinishedProduct
+from inventory.models import FinishedProduct, InventoryLocation, Location
+from inventory.services.reservation import set_reserved_quantity
 from user.constants import UserRoleChoices
 from user.models import User
 
@@ -40,32 +41,56 @@ def _make_client_user(name="RestockClient", *, store_name=None):
     return user
 
 
-def _make_product(client, *, reserved_quantity=0, name=None):
-    return FinishedProduct.objects.create(
+def _make_product(client, *, stock=20, name=None):
+    product = FinishedProduct.objects.create(
         name=name or f"Product {_uid()}",
         client=client,
-        reserved_quantity=reserved_quantity,
         is_active=True,
         variant_type=VariantTypeChoices.FINISHED,
     )
+    InventoryLocation.objects.create(
+        product=product,
+        location=Location.get_default_location(),
+        quantity=stock,
+    )
+    return product
 
 
-def _make_suggestion(client, status=RestockSuggestionStatusChoices.PENDING, **kwargs):
-    defaults = {
-        "client": client,
-        "status": status,
-        "date": timezone.localdate(),
-        "items": [
-            {
-                "product_name": "Test Tee",
-                "quantity_sold": 1,
-                "quantity_suggested": 2,
-                "quantity_accepted": 2,
-            }
-        ],
-    }
-    defaults.update(kwargs)
-    return RestockSuggestion.objects.create(**defaults)
+def _hold(item, quantity):
+    """Location-level hold for a restock line (what pmix creation produces)."""
+    return set_reserved_quantity(
+        item.product_id,
+        quantity,
+        client_id=item.restock_suggestion.client_id,
+        restock_suggestion_item=item,
+    )
+
+
+def _make_suggestion(client, status=RestockSuggestionStatusChoices.PENDING, items=None):
+    suggestion = RestockSuggestion.objects.create(
+        client=client,
+        status=status,
+        date=timezone.localdate(),
+    )
+    rows = items or [
+        {
+            "product_name": "Test Tee",
+            "quantity_sold": 1,
+            "quantity_suggested": 2,
+            "quantity_accepted": 2,
+        }
+    ]
+    for index, row in enumerate(rows):
+        RestockSuggestionItem.objects.create(
+            restock_suggestion=suggestion,
+            ordering=index,
+            **row,
+        )
+    return suggestion
+
+
+def _first_item(suggestion):
+    return suggestion.items.order_by("ordering", "id").first()
 
 
 class AutoRejectUnapprovedRestockSuggestionsTests(TestCase):
@@ -80,9 +105,7 @@ class AutoRejectUnapprovedRestockSuggestionsTests(TestCase):
         )
         self.client_user = _make_client_user(store_name="Midtown")
 
-    @patch(
-        "client.services.sales_report_email.send_auto_reject_missed_restock_email"
-    )
+    @patch("client.services.sales_report_email.send_auto_reject_missed_restock_email")
     def test_rejects_open_statuses_and_sets_rejected_at(self, mock_send):
         pending = _make_suggestion(
             self.client_user, RestockSuggestionStatusChoices.PENDING
@@ -103,9 +126,7 @@ class AutoRejectUnapprovedRestockSuggestionsTests(TestCase):
 
         for suggestion in (pending, email_sent, review):
             suggestion.refresh_from_db()
-            self.assertEqual(
-                suggestion.status, RestockSuggestionStatusChoices.REJECTED
-            )
+            self.assertEqual(suggestion.status, RestockSuggestionStatusChoices.REJECTED)
             self.assertIsNotNone(suggestion.rejected_at)
 
         # Pending is rejected silently; email only for email_sent / review.
@@ -113,9 +134,7 @@ class AutoRejectUnapprovedRestockSuggestionsTests(TestCase):
         emailed_ids = {call.args[0].pk for call in mock_send.call_args_list}
         self.assertEqual(emailed_ids, {email_sent.pk, review.pk})
 
-    @patch(
-        "client.services.sales_report_email.send_auto_reject_missed_restock_email"
-    )
+    @patch("client.services.sales_report_email.send_auto_reject_missed_restock_email")
     def test_keeps_approved_and_client_approved(self, mock_send):
         approved = _make_suggestion(
             self.client_user, RestockSuggestionStatusChoices.PENDING
@@ -144,9 +163,7 @@ class AutoRejectUnapprovedRestockSuggestionsTests(TestCase):
         )
         mock_send.assert_not_called()
 
-    @patch(
-        "client.services.sales_report_email.send_auto_reject_missed_restock_email"
-    )
+    @patch("client.services.sales_report_email.send_auto_reject_missed_restock_email")
     def test_keeps_already_rejected(self, mock_send):
         rejected = _make_suggestion(
             self.client_user, RestockSuggestionStatusChoices.PENDING
@@ -166,26 +183,40 @@ class AutoRejectUnapprovedRestockSuggestionsTests(TestCase):
         self.assertEqual(rejected.rejected_at, original_rejected_at)
         mock_send.assert_not_called()
 
-    @patch(
-        "client.services.sales_report_email.send_auto_reject_missed_restock_email"
-    )
+    @patch("client.services.sales_report_email.send_auto_reject_missed_restock_email")
     def test_releases_reserved_quantity(self, mock_send):
-        product = _make_product(self.client_user, reserved_quantity=7)
+        product = _make_product(self.client_user)
         suggestion = _make_suggestion(
             self.client_user,
             RestockSuggestionStatusChoices.PENDING,
             items=[
                 {
-                    "product_id": product.pk,
+                    "product": product,
                     "product_name": product.name,
                     "quantity_sold": 5,
                     "quantity_suggested": 5,
                     "quantity_accepted": 5,
-                    "quantity_reserved": 5,
                     "toast_product_identifier": product.name,
                 }
             ],
         )
+        _hold(_first_item(suggestion), 5)
+        # An unrelated, already-approved suggestion keeps its own hold of 2.
+        other = _make_suggestion(
+            self.client_user,
+            RestockSuggestionStatusChoices.CLIENT_APPROVED,
+            items=[
+                {
+                    "product": product,
+                    "product_name": product.name,
+                    "quantity_sold": 2,
+                    "quantity_suggested": 2,
+                    "quantity_accepted": 2,
+                    "toast_product_identifier": product.name,
+                }
+            ],
+        )
+        _hold(_first_item(other), 2)
 
         result = auto_reject_unapproved_restock_suggestions()
 
@@ -194,16 +225,12 @@ class AutoRejectUnapprovedRestockSuggestionsTests(TestCase):
 
         product.refresh_from_db()
         suggestion.refresh_from_db()
-        self.assertEqual(
-            suggestion.status, RestockSuggestionStatusChoices.REJECTED
-        )
+        self.assertEqual(suggestion.status, RestockSuggestionStatusChoices.REJECTED)
         self.assertEqual(product.reserved_quantity, 2)
-        self.assertEqual(suggestion.items[0]["quantity_reserved"], 0)
+        self.assertEqual(_first_item(suggestion).quantity_reserved, 0)
         mock_send.assert_not_called()
 
-    @patch(
-        "client.services.sales_report_email.send_auto_reject_missed_restock_email"
-    )
+    @patch("client.services.sales_report_email.send_auto_reject_missed_restock_email")
     def test_pending_reject_skips_missed_restock_email(self, mock_send):
         suggestion = _make_suggestion(
             self.client_user, RestockSuggestionStatusChoices.PENDING
@@ -213,9 +240,7 @@ class AutoRejectUnapprovedRestockSuggestionsTests(TestCase):
 
         self.assertEqual(result["rejected_count"], 1)
         suggestion.refresh_from_db()
-        self.assertEqual(
-            suggestion.status, RestockSuggestionStatusChoices.REJECTED
-        )
+        self.assertEqual(suggestion.status, RestockSuggestionStatusChoices.REJECTED)
         mock_send.assert_not_called()
 
     @patch(
@@ -223,33 +248,46 @@ class AutoRejectUnapprovedRestockSuggestionsTests(TestCase):
         side_effect=ValueError("Toast store identifier is missing"),
     )
     def test_email_failure_does_not_block_rejection(self, mock_send):
-        product = _make_product(self.client_user, reserved_quantity=4)
+        product = _make_product(self.client_user)
         suggestion = _make_suggestion(
             self.client_user,
             RestockSuggestionStatusChoices.EMAIL_SENT,
             items=[
                 {
-                    "product_id": product.pk,
+                    "product": product,
                     "product_name": product.name,
                     "quantity_sold": 3,
                     "quantity_suggested": 3,
                     "quantity_accepted": 3,
-                    "quantity_reserved": 3,
                     "toast_product_identifier": product.name,
                 }
             ],
         )
+        _hold(_first_item(suggestion), 3)
+        other = _make_suggestion(
+            self.client_user,
+            RestockSuggestionStatusChoices.CLIENT_APPROVED,
+            items=[
+                {
+                    "product": product,
+                    "product_name": product.name,
+                    "quantity_sold": 1,
+                    "quantity_suggested": 1,
+                    "quantity_accepted": 1,
+                    "toast_product_identifier": product.name,
+                }
+            ],
+        )
+        _hold(_first_item(other), 1)
 
         result = auto_reject_unapproved_restock_suggestions()
 
         self.assertEqual(result["rejected_count"], 1)
         suggestion.refresh_from_db()
         product.refresh_from_db()
-        self.assertEqual(
-            suggestion.status, RestockSuggestionStatusChoices.REJECTED
-        )
+        self.assertEqual(suggestion.status, RestockSuggestionStatusChoices.REJECTED)
         self.assertEqual(product.reserved_quantity, 1)
-        self.assertEqual(suggestion.items[0]["quantity_reserved"], 0)
+        self.assertEqual(_first_item(suggestion).quantity_reserved, 0)
         mock_send.assert_called_once()
 
 
@@ -266,23 +304,19 @@ class AutoRejectMissedRestockEmailBuilderTests(TestCase):
         self.suggestion = _make_suggestion(self.client_user)
 
     @patch(
-        "client.services.sales_report_email.RESTOCK_SUGGESTION_EMAIL_RECIPIENTS_OVERRIDE",
+        "client.services.sales_report_email.EMAIL_RECIPIENTS_OVERRIDE",
         ["override1@example.com", "override2@example.com"],
     )
     def test_override_recipients_skip_warehouse_cc(self):
         email = build_auto_reject_missed_restock_email(self.suggestion)
 
-        self.assertEqual(
-            email.to, ["override1@example.com", "override2@example.com"]
-        )
+        self.assertEqual(email.to, ["override1@example.com", "override2@example.com"])
         self.assertEqual(email.cc, [])
-        self.assertEqual(
-            email.subject, "Overton Square: no restock order this week"
-        )
+        self.assertEqual(email.subject, "Overton Square: no restock order this week")
         self.assertIn("didn&rsquo;t place a restock order this week", email.body)
 
     @patch(
-        "client.services.sales_report_email.RESTOCK_SUGGESTION_EMAIL_RECIPIENTS_OVERRIDE",
+        "client.services.sales_report_email.EMAIL_RECIPIENTS_OVERRIDE",
         [],
     )
     def test_default_recipients_include_client_and_warehouse_cc(self):

@@ -21,7 +21,7 @@ It also handles Shopify inventory synchronization (pull + webhook-driven updates
 - Quantity mutations are modeled as `StockMovement` entries with optional `location_changes`.  
   `StockMovement.save()` computes location updates, applies creates/updates/deletes on `InventoryLocation`, and updates product-level cache fields.
 - Product quantity is derived dynamically from `InventoryLocation` totals (variant-level for child SKUs, summed variant totals for parent products).
-- For Shopify-enabled clients, product create/update and location quantity changes can trigger Shopify writes via `sync_with_shopify` and `set_inventory_quantities`.
+- For Shopify-enabled clients, location quantity changes can trigger Shopify writes via `set_inventory_quantities`.
 - Low-stock checks (`ReorderService.check_all_stock_levels`) produce alert payloads; alerts can become `Task` + `Notification` records.
 - Shopify webhook (`inventory_levels/update`) pulls the changed product by inventory item ID, then upserts parent/variant/location data locally.
 
@@ -72,9 +72,6 @@ Base routes are under this app’s router (`products`, `locations`, `stock-movem
 
 ## Background jobs / async processing
 
-- `sync_with_shopify` Celery task:
-  - Sends product + variant + inventory payload to Shopify (`productSet` mutation).
-  - Persists returned Shopify IDs back into `Product.shopify_integration`.
 - `check_stock_levels_task` Celery task:
   - Runs low-stock scan and creates restock alerts/tasks.
 - `generate_store_reorder_email_task` Celery task:
@@ -100,8 +97,6 @@ Base routes are under this app’s router (`products`, `locations`, `stock-movem
 - Client-level flags gate Shopify behavior:
   - `ClientUser.is_shopify_inventory`
   - `ClientUser.shopify_store_code`
-- Celery worker/beat availability changes behavior:
-  - serializer calls async task if Celery is running, else runs sync fallback inline.
 - App assumes PostgreSQL features (`ArrayField`) for product color storage.
 
 ## Known caveats, edge cases, and design notes

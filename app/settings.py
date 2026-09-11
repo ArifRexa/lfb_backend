@@ -827,6 +827,7 @@ ENVIRONMENT = env.str("ENVIRONMENT", "development" if DEBUG else "production")
 
 EMAIL_BACKEND = "app.utils.backends.email.GmailBackend"
 DEFAULT_FROM_EMAIL = "scout@wearelfb.com"
+EMAIL_RECIPIENTS_OVERRIDE = env.list("EMAIL_RECIPIENTS_OVERRIDE", default=[])
 APP_FRONTEND_BASE_URL = os.getenv("APP_FRONTEND_BASE_URL", "lfb.new901.io")
 
 
@@ -841,3 +842,5 @@ CACHES = {
 AWS_S3_OBJECT_PARAMETERS = {
     "CacheControl": "public, max-age=2592000",
 }
+
+APP_URL = os.getenv("APP_URL", "https://lfb-api.new901.io")

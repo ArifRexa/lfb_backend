@@ -5,7 +5,13 @@ from django.db.models.expressions import RawSQL
 from django_filters import filters
 
 from app.utils.filters import BaseModelFilterSet
-from inventory.models import FinishedProduct, InventoryLocation, Product, StockMovement
+from inventory.models import (
+    FinishedProduct,
+    InventoryLocation,
+    InventoryReservation,
+    Product,
+    StockMovement,
+)
 
 
 class ProductFilterSet(BaseModelFilterSet):
@@ -18,8 +24,8 @@ class ProductFilterSet(BaseModelFilterSet):
         if value is None:
             return queryset
         if value:
-            return queryset.filter(total_quantity__gt=0)
-        return queryset.filter(total_quantity__lte=0)
+            return queryset.filter(aggregated_total_quantity__gt=0)
+        return queryset.filter(aggregated_total_quantity__lte=0)
 
     def filter_client(self, queryset, name, value):
         if not value:
@@ -45,11 +51,11 @@ class ProductFilterSet(BaseModelFilterSet):
     def filter_is_low_stock(self, queryset, name, value):
         if value is True:
             return queryset.filter(
-                Q(total_quantity__lte=F("alert_on_quantity"))
+                Q(aggregated_total_quantity__lte=F("alert_on_quantity"))
             )  # returns only the low stock items
         elif value is False:
             return queryset.filter(
-                Q(total_quantity__gt=F("alert_on_quantity"))
+                Q(aggregated_total_quantity__gt=F("alert_on_quantity"))
             )  # returns only the non-low stock items
         return queryset
 
@@ -113,6 +119,42 @@ class InventoryLocationFilterSet(BaseModelFilterSet):
     class Meta:
         model = InventoryLocation
         fields = ["product"]
+
+
+class InventoryReservationFilterSet(BaseModelFilterSet):
+    location = filters.NumberFilter(field_name="inventory_location__location")
+    client = filters.NumberFilter(field_name="inventory_location__client")
+    customer_order = filters.NumberFilter(field_name="customer_order_item__order")
+    purchase_order = filters.NumberFilter(field_name="purchase_order_item__order")
+    restock_suggestion = filters.NumberFilter(
+        field_name="restock_suggestion_item__restock_suggestion"
+    )
+    source_type = filters.CharFilter(method="filter_source_type")
+
+    def filter_source_type(self, queryset, name, value):
+        if not value:
+            return queryset
+        if value not in InventoryReservation.SOURCE_FIELDS:
+            return queryset.none()
+        return queryset.filter(**{f"{value}__isnull": False})
+
+    class Meta:
+        model = InventoryReservation
+        fields = [
+            "product",
+            "inventory_location",
+            "location",
+            "client",
+            "kind",
+            "status",
+            "source_type",
+            "restock_suggestion_item",
+            "restock_suggestion",
+            "customer_order_item",
+            "purchase_order_item",
+            "customer_order",
+            "purchase_order",
+        ]
 
 
 class StockMovementFilterSet(BaseModelFilterSet):

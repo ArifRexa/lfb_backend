@@ -7,9 +7,10 @@ arbitrary extra data to pass through untouched.
 
 from __future__ import annotations
 
+import datetime
 from typing import Any, Dict, Optional
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 class ProductAdditionalInfo(BaseModel):
@@ -50,3 +51,56 @@ class DynamicQtyPriceSchema(BaseModel):
         description="Maximum quantity for the cost or no limit (None)", default=None
     )
     unit_cost: float = Field(description="Cost per unit")
+
+
+class ProductShopifyIntegrationSchema(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    id: int | str | None = Field(default="")
+    last_sync_at: datetime.datetime | str | None = Field(default=None)
+    inventory_item_id: int | str | None = Field(default="")
+
+    @field_validator("last_sync_at", mode="before")
+    def validate_last_sync_at(cls, v):
+        if isinstance(v, datetime.datetime):
+            return v.isoformat()
+        return v
+
+    @property
+    def is_valid(self) -> bool:
+        return self.id not in [None, ""] and self.inventory_item_id not in [None, ""]
+
+
+class InventoryLocationShopifyIntegrationSchema(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    id: int | str | None = Field(default="")
+    last_sync_at: datetime.datetime | str | None = Field(default=None)
+    location_name: str | None = Field(default="")
+    committed: int | None = Field(
+        default=None,
+        description=(
+            "Shopify `committed` quantity at this location (units on unfulfilled "
+            "Shopify orders). Informational only; not part of quantity_reserved."
+        ),
+    )
+
+    @model_validator(mode="before")
+    @classmethod
+    def coerce_legacy_list(cls, value):
+        if value is None or value == []:
+            return {}
+        if isinstance(value, list):
+            first = value[0] if value else {}
+            return first if isinstance(first, dict) else {}
+        return value
+
+    @field_validator("last_sync_at", mode="before")
+    def validate_last_sync_at(cls, v):
+        if isinstance(v, datetime.datetime):
+            return v.isoformat()
+        return v
+
+    @property
+    def is_valid(self) -> bool:
+        return self.id not in [None, ""]

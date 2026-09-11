@@ -1,5 +1,3 @@
-import logging
-
 from django.db.models import Sum
 from django.db.transaction import atomic
 from drf_spectacular.utils import OpenApiExample, extend_schema_serializer
@@ -8,25 +6,18 @@ from rest_framework.exceptions import APIException
 
 from app.utils.serializers import BaseModelSerializer
 from inventory.constants import VariantTypeChoices
-from inventory.integration.shopify import (
-    InventoryLocationData,
-    ProductSetData,
-    ProductVariantsData,
-)
 from inventory.models import (
     FinishedProduct,
     InventoryLocation,
+    InventoryReservation,
     Location,
     Product,
     StockMovement,
 )
-from inventory.tasks import sync_with_shopify
 from purchase_order.serializers.vendor import VendorMiniSerializer
 from user.constants import UserRoleChoices
 from user.models import ClientUser
 from user.serializers import UserBasicInfoSerializer
-
-logger = logging.getLogger(__name__)
 
 
 class ClientProductNameSerializer(BaseModelSerializer):
@@ -88,15 +79,14 @@ class LocationSerializer(BaseModelSerializer):
 
 
 class InventoryLocationSerializer(BaseModelSerializer):
-    shopify_integration = ShopifyIntegrationLocationSerializer(
-        allow_null=True, required=False, many=True
-    )
     representor_serializers = {"location": LocationSerializer}
 
     class Meta:
         model = InventoryLocation
         fields = "__all__"
         extra_kwargs = {"product": {"required": False}}
+        # Derived from InventoryReservation rows; never written through the API.
+        read_only_fields = ["quantity_reserved", "quantity_incoming"]
 
 
 class MiniProductSerializer(ClientProductNameSerializer):
@@ -143,8 +133,16 @@ class MiniProductSerializer(ClientProductNameSerializer):
         return data
 
 
-class MiniProductSerializerNoInventoryLocation(MiniProductSerializer):
+class MiniProductSerializerNoInventoryLocation(BaseModelSerializer):
     # same as MiniProductSerializer but excluding inventory_locations
+    quantity = serializers.IntegerField(read_only=True)
+    reserved_quantity = serializers.IntegerField(read_only=True)
+    available_quantity = serializers.IntegerField(read_only=True)
+
+    representor_serializers = {
+        "supplier": VendorMiniSerializer,
+    }
+
     class Meta:
         model = Product
         fields = [
@@ -157,7 +155,27 @@ class MiniProductSerializerNoInventoryLocation(MiniProductSerializer):
             "category",
             "color",
             "dynamic_cost",
+            "quantity",
+            "reserved_quantity",
+            "available_quantity",
+            "image",
         ]
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        depth = self.context.get("depth", 1)
+        if depth > 3:
+            data["parent"] = None
+            return data
+        if instance.parent:
+            serializer = MiniProductSerializerNoInventoryLocation(
+                instance.parent,
+                context={**self.context, "depth": depth + 1},
+            )
+            data["parent"] = serializer.to_representation(instance.parent)
+        else:
+            data["parent"] = None
+        return data
 
 
 class StockMovementSerializer(BaseModelSerializer):
@@ -454,8 +472,6 @@ class ProductSerializer(ProductVariantSerializer):
 
     @atomic
     def create(self, validated_data):
-        from app.celery import is_celery_running
-
         variants_data = validated_data.pop("variants", [])
         stock_movement_data = validated_data.pop("stock_movement", None)
 
@@ -472,45 +488,7 @@ class ProductSerializer(ProductVariantSerializer):
             ]
 
         product = Product.objects.create(**validated_data)
-        created_variants = self._upsert_variants(product, variants_data)
-
-        try:
-            if product.client and product.client.is_shopify_inventory:
-                shopify_product_data = ProductSetData(
-                    id=product.id,
-                    name=product.name,
-                    variants=[
-                        ProductVariantsData(
-                            id=item.id,
-                            name=item.name,
-                            unit_price=item.unit_price,
-                            sku=item.sku,
-                            inventory_quantities=[
-                                InventoryLocationData(
-                                    location_id=shopify_location.get("id"),
-                                    quantity=shopify_location.get("quantity"),
-                                )
-                                for entry in item._inventory_locations
-                                for shopify_location in (
-                                    entry.shopify_integration or []
-                                )
-                            ],
-                        )
-                        for item in created_variants
-                    ],
-                )
-                if is_celery_running():
-                    sync_with_shopify.s(
-                        store_code=product.client.shopify_store_code,
-                        product_data=shopify_product_data,
-                    ).apply_async()
-                else:
-                    sync_with_shopify(
-                        store_code=product.client.shopify_store_code,
-                        product_data=shopify_product_data,
-                    )
-        except Exception as e:
-            logger.error(str(e))
+        self._upsert_variants(product, variants_data)
         return product
 
     @atomic
@@ -521,48 +499,7 @@ class ProductSerializer(ProductVariantSerializer):
         for attr, value in validated_data.items():
             setattr(instance, attr, value)
         instance.save()
-        updated_variants = self._upsert_variants(instance, variants_data)
-        try:
-            if (
-                instance.client
-                and instance.client.is_shopify_inventory
-                and updated_variants
-            ):
-                shopify_product_data = ProductSetData(
-                    id=instance.id,
-                    name=instance.name,
-                    variants=[
-                        ProductVariantsData(
-                            id=item.id,
-                            name=item.name,
-                            unit_price=item.unit_price,
-                            sku=item.sku,
-                            inventory_quantities=[
-                                InventoryLocationData(
-                                    location_id=shopify_location.get("id"),
-                                    quantity=shopify_location.get("quantity"),
-                                )
-                                for entry in item._inventory_locations
-                                for shopify_location in (
-                                    entry.shopify_integration or []
-                                )
-                            ],
-                        )
-                        for item in updated_variants
-                    ],
-                )
-                if is_celery_running():
-                    sync_with_shopify.s(
-                        store_code=instance.client.shopify_store_code,
-                        product_data=shopify_product_data,
-                    ).apply_async()
-                else:
-                    sync_with_shopify(
-                        store_code=instance.client.shopify_store_code,
-                        product_data=shopify_product_data,
-                    )
-        except Exception as e:
-            logger.error(str(e))
+        self._upsert_variants(instance, variants_data)
         return instance
 
 
@@ -574,9 +511,14 @@ class ListProductSerializer(ClientProductNameSerializer):
 
     supplier = VendorMiniSerializer(read_only=True)
     count_variant = serializers.ReadOnlyField()
-    total_quantity = serializers.ReadOnlyField()
+    total_quantity = serializers.SerializerMethodField()
     reserved_quantity = serializers.SerializerMethodField()
     available_quantity = serializers.SerializerMethodField()
+
+    def get_total_quantity(self, instance):
+        return int(
+            getattr(instance, "aggregated_total_quantity", instance.total_quantity) or 0
+        )
 
     def get_reserved_quantity(self, instance):
         return int(
@@ -589,10 +531,7 @@ class ListProductSerializer(ClientProductNameSerializer):
         )
 
     def get_available_quantity(self, instance):
-        quantity = getattr(instance, "total_quantity", None)
-        if quantity is None:
-            quantity = instance.quantity
-        return int(quantity or 0) - self.get_reserved_quantity(instance)
+        return self.get_total_quantity(instance) - self.get_reserved_quantity(instance)
 
     # variants = ListProductVariantSerializer(many=True, read_only=True)
 
@@ -651,6 +590,41 @@ class ProductVariantOnlyMiniSerializer(ClientProductNameSerializer):
     class Meta:
         model = Product
         fields = ["id", "name", "display_name", "sku", "image", "unit_weight", "color"]
+
+
+class ListFinishedProductSerializer(ProductVariantOnlyMiniSerializer):
+    @property
+    def representor_serializers(self):
+        from client.serializers import CompanySerializer
+
+        return {
+            "parent": ProductVariantOnlyMiniSerializer,
+            "client": InventoryClientSerializer,
+            "company": CompanySerializer,
+        }
+
+    class Meta:
+        model = FinishedProduct
+        fields = [
+            "id",
+            "name",
+            "display_name",
+            "sku",
+            "image",
+            "unit_weight",
+            "color",
+            "client",
+            "company",
+            "parent",
+            "unit_cost",
+            "unit_price",
+            "created_at",
+            "updated_at",
+            "minimum_order_quantity",
+            "total_quantity",
+            "reserved_quantity",
+            "available_quantity",
+        ]
 
 
 class FinishedProductSerializer(ProductVariantSerializer):
@@ -768,3 +742,102 @@ class ProductImageUploadSerializer(serializers.Serializer):
         if request and image_url:
             image_url = request.build_absolute_uri(image_url)
         return {"product": product.id, "image": image_url}
+
+
+class ProductBasicInfoSerializer(BaseModelSerializer):
+    class Meta:
+        model = Product
+        fields = [
+            "id",
+            "name",
+            "display_name",
+            "sku",
+            "image",
+            "unit_weight",
+            "color",
+            "minimum_order_quantity",
+            "unit_price",
+        ]
+
+
+class InventoryReservationSerializer(BaseModelSerializer):
+    """Read-only view of location-level holds and incoming quantities."""
+
+    location = LocationSerializer(source="inventory_location.location", read_only=True)
+    source_type = serializers.SerializerMethodField()
+    source_label = serializers.SerializerMethodField()
+    restock_suggestion = serializers.IntegerField(
+        source="restock_suggestion_item.restock_suggestion_id",
+        read_only=True,
+        default=None,
+    )
+    representor_serializers = {
+        "product": ProductBasicInfoSerializer,
+    }
+
+    class Meta:
+        model = InventoryReservation
+        fields = [
+            "id",
+            "inventory_location",
+            "location",
+            "product",
+            "kind",
+            "quantity",
+            "status",
+            "released_at",
+            "note",
+            "restock_suggestion_item",
+            "restock_suggestion",
+            "customer_order_item",
+            "purchase_order_item",
+            "source_type",
+            "source_label",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = fields
+
+    def get_source_type(self, obj: InventoryReservation) -> str | None:
+        for field in InventoryReservation.SOURCE_FIELDS:
+            if getattr(obj, f"{field}_id", None):
+                return field
+        return None
+
+    def get_source_label(self, obj: InventoryReservation) -> str | None:
+        if obj.restock_suggestion_item_id:
+            item = obj.restock_suggestion_item
+            return (
+                f"Restock suggestion #{item.restock_suggestion_id} "
+                f"item #{obj.restock_suggestion_item_id}"
+            )
+        if obj.customer_order_item_id:
+            order = getattr(obj.customer_order_item, "order", None)
+            code = getattr(order, "code", None) or f"CO #{getattr(order, 'pk', '')}"
+            return f"{code} item #{obj.customer_order_item_id}"
+        if obj.purchase_order_item_id:
+            order = getattr(obj.purchase_order_item, "order", None)
+            code = (
+                getattr(order, "po_number", None) or f"PO #{getattr(order, 'pk', '')}"
+            )
+            return f"{code} item #{obj.purchase_order_item_id}"
+        return None
+
+
+class InventoryReservationMiniSerializer(BaseModelSerializer):
+    location = LocationSerializer(source="inventory_location.location", read_only=True)
+    representor_serializers = {
+        "product": ProductBasicInfoSerializer,
+    }
+
+    class Meta:
+        model = InventoryReservation
+        fields = [
+            "id",
+            "quantity",
+            "status",
+            "released_at",
+            "note",
+            "product",
+            "location",
+        ]

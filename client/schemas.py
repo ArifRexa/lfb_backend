@@ -1,14 +1,15 @@
+from decimal import Decimal
 from typing import Literal
 
 from pydantic import BaseModel, Field, RootModel, model_validator
 
 
 class CustomItemSchema(BaseModel):
-    name: str
+    name: str = ""
     size: str | None = ""
     color: str = ""
     quantity: int = 1
-    sku: str = ""
+    sku: str | None = ""
     unit_price: float | None = None
     unit_cost: float | None = None
 
@@ -16,8 +17,19 @@ class CustomItemSchema(BaseModel):
 class CustomItemListSchema(RootModel):
     root: list[CustomItemSchema]
 
+    def __iter__(self):
+        return iter(self.root)
 
-class RestockSuggestionItem(BaseModel):
+
+class RestockSuggestionItemSchema(BaseModel):
+    """Legacy shape of the JSON ``RestockSuggestion.items`` column.
+
+    Kept only because historical migrations (client 0062/0063/0086) reference
+    it via ``SchemaField``. The live PMIX pipeline in
+    ``client.services.hattie_b`` builds unsaved ``client.RestockSuggestionItem``
+    model instances directly and validates them with ``full_clean``.
+    """
+
     toast_product_identifier: str = ""
     product_id: int | None = None
     product_name: str = ""
@@ -32,7 +44,16 @@ class RestockSuggestionItem(BaseModel):
         default=0.0, description="The gross amount of the product sales"
     )
     is_active: bool = True
-    reject_reason: Literal["out_of_stock", "client_rejected", "overstock"] | None = None
+    reject_reason: (
+        Literal[
+            "out_of_stock",
+            "client_rejected",
+            "overstock",
+            "discontinued",
+            "not_in_scout",
+        ]
+        | None
+    ) = None
 
     @model_validator(mode="before")
     @classmethod
@@ -46,12 +67,37 @@ class RestockSuggestionItem(BaseModel):
                 data["is_active"] = True
         return data
 
+    def to_model_kwargs(self) -> dict:
+        """Field values for ``client.RestockSuggestionItem`` (no FK/ordering)."""
+        return {
+            "product_id": self.product_id,
+            "toast_product_identifier": self.toast_product_identifier or "",
+            "product_name": self.product_name or "",
+            "image": self.image or None,
+            "quantity_sold": int(self.quantity_sold or 0),
+            "quantity_suggested": int(self.quantity_suggested or 0),
+            "quantity_accepted": int(self.quantity_accepted or 0),
+            "minimum_order_quantity": int(self.minimum_order_quantity or 0),
+            "gross_amount": Decimal(str(round(self.gross_amount or 0, 2))),
+            "is_active": bool(self.is_active),
+            "reject_reason": self.reject_reason or "",
+        }
 
-class RestockSuggestionItemList(RootModel):
-    root: list[RestockSuggestionItem]
+
+class RestockSuggestionItemListSchema(RootModel):
+    root: list[RestockSuggestionItemSchema]
 
     def __iter__(self):
         return iter(self.root)
+
+    def __len__(self):
+        return len(self.root)
+
+
+# Backward-compatible aliases: historical migrations (client 0062/0063) import
+# these names for the legacy JSON `items` SchemaField.
+RestockSuggestionItem = RestockSuggestionItemSchema
+RestockSuggestionItemList = RestockSuggestionItemListSchema
 
 
 class EndCustomerAddressSchema(BaseModel):
@@ -69,3 +115,39 @@ class EndCustomerAddressSchema(BaseModel):
     is_residential: bool = True
     province_code: str = ""
     country_code: str = ""
+
+
+class COAdditionalInfoSchema(BaseModel):
+    shopify_order_number: str | int = Field(
+        description="The order number from Shopify",
+        default="",
+    )
+
+
+class WeightSchema(BaseModel):
+    unit: str | None = None
+    value: float | None = None
+
+
+class DimensionsSchema(BaseModel):
+    unit: str | None = None
+    width: float | None = None
+    height: float | None = None
+    length: float | None = None
+
+
+class PackageWeightSchema(BaseModel):
+    weight: WeightSchema | None = None
+    dimensions: DimensionsSchema | None = None
+
+
+class PackageSchema(BaseModel):
+    weight: WeightSchema | None = None
+    dimensions: DimensionsSchema | None = None
+
+
+class PackageListSchema(RootModel):
+    root: list[PackageSchema]
+
+    def __iter__(self):
+        return iter(self.root)

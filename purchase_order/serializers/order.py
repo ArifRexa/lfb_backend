@@ -10,6 +10,7 @@ from client.serializers import (
 )
 from inventory.constants import MovementTypeChoices
 from inventory.models import StockMovement
+from inventory.services.reservation import sync_incoming_for_po_items
 from project.serializers.project import ProjectMiniSerializer
 from purchase_order.constants import OrderStatusChoices
 from purchase_order.models import Order, OrderItem, OrderVendorService
@@ -173,6 +174,10 @@ class OrderSerializer(BaseModelSerializer):
             fields=["product", "color", "quantity", "unit_cost", "client_order_item"],
         )
         OrderItem.objects.filter(id__in=existing_items.keys()).delete()
+        # bulk paths bypass signals: keep location-level incoming rows aligned.
+        sync_incoming_for_po_items(
+            list(instance.items.select_related("order", "order__sale_order"))
+        )
 
     def _upsert_vendor_services(
         self, instance: Order, vendor_services_data: list[dict[str, Any]]
@@ -290,6 +295,7 @@ class OrderReceiveShipmentSerializer(serializers.Serializer):
                 OrderItem.objects.bulk_update(
                     to_update_items, fields=["received_quantity", "updated_at"]
                 )
+                sync_incoming_for_po_items(to_update_items)
         StockMovement.objects.bulk_create(to_create_stock_movements)
         if purchase_order:
             is_fully_received = not OrderItem.objects.filter(

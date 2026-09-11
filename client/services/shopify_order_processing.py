@@ -4,7 +4,11 @@ from django.utils import timezone
 
 from client.models import Order as COrder
 from client.models import OrderItem as COItem
-from client.schemas import CustomItemSchema, EndCustomerAddressSchema
+from client.schemas import (
+    COAdditionalInfoSchema,
+    CustomItemSchema,
+    EndCustomerAddressSchema,
+)
 from inventory.models import FinishedProduct
 from project.constants import ProjectStatusChoices, TaskStatusChoices
 from project.models import Project, Task
@@ -74,7 +78,7 @@ def create_co_from_shopify_order(
     shopify_store_code: str,
     order: dict,
 ):
-    shopify_order_number = order.get("order_number")
+    shopify_order_number = order.get("order_number", "") or ""
     client = ClientUser.objects.filter(
         is_active=True,
         shopify_store_code=_get_shopify_store_code(shopify_store_code),
@@ -102,6 +106,9 @@ def create_co_from_shopify_order(
         shopify_order_id=order.get("id"),
         end_customer_address=_end_customer_address_from_shopify(order),
         task=task,
+        additional_info=COAdditionalInfoSchema(
+            shopify_order_number=shopify_order_number,
+        ),
     )
     for item in line_items:
         product = products_by_sku.get(item.get("sku"))
@@ -141,5 +148,9 @@ def create_co_from_shopify_order(
         name=f"Shopify: #{shopify_order_number} - {shipping_address_name} - {co.code}",
         description=f"Shopify Order Number: {shopify_order_number}",
     )
-    COItem.objects.bulk_create(co_items)
+    co_items = COItem.objects.bulk_create(co_items)
+    if co_items:
+        from inventory.services.reservation import sync_co_item_reservations
+
+        sync_co_item_reservations(co, co_items)
     return co

@@ -32,6 +32,7 @@ from django.db.models.functions import (
     Coalesce,
     Extract,
     JSONObject,
+    Now,
     Round,
     TruncDate,
 )
@@ -104,6 +105,7 @@ from project.serializers import (
 )
 from project.serializers.task import (
     ActiveTaskTimeTrackerSerializer,
+    ArchivedTaskListSerializer,
     ProductionTimelineSerializer,
     TaskListSerializer,
     TaskOrderRowSerializer,
@@ -208,12 +210,17 @@ class TaskReportMixin(ExportMixin):
     billable_task_report_ordering_fields = BILLABLE_TASK_EXPORT_COLUMNS
 
     @staticmethod
-    def _billable_task_time_tracker_filter(outer_ref="id"):
-        return TimeTracker.objects.filter(
+    def _billable_task_time_tracker_filter(outer_ref="id", after=None, before=None):
+        qs = TimeTracker.objects.filter(
             Q(task_id=OuterRef(outer_ref))
             | Q(task__parent_id=OuterRef(outer_ref))
             | Q(task__parent_version_id=OuterRef(outer_ref)),
         )
+        if after:
+            qs = qs.filter(date__gte=after)
+        if before:
+            qs = qs.filter(date__lte=before)
+        return qs
 
     @staticmethod
     def _billable_task_related_task_ids_subquery():
@@ -258,14 +265,29 @@ class TaskReportMixin(ExportMixin):
         )
 
     @staticmethod
-    def _billable_task_cumulative_duration_subquery():
-        return (
-            TimeTracker.objects.filter(
-                task_id__in=Subquery(
-                    TaskReportMixin._billable_task_related_task_ids_subquery()
-                )
+    def _billable_task_tracking_period_bounds(request):
+        params = request.query_params
+        after = parse_date(params.get("tracking_period_after", "")) or parse_date(
+            params.get("timer_date_range_after", "")
+        )
+        before = parse_date(params.get("tracking_period_before", "")) or parse_date(
+            params.get("timer_date_range_before", "")
+        )
+        return after, before
+
+    @staticmethod
+    def _billable_task_cumulative_duration_subquery(after=None, before=None):
+        qs = TimeTracker.objects.filter(
+            task_id__in=Subquery(
+                TaskReportMixin._billable_task_related_task_ids_subquery()
             )
-            .order_by()
+        )
+        if after:
+            qs = qs.filter(date__gte=after)
+        if before:
+            qs = qs.filter(date__lte=before)
+        return (
+            qs.order_by()
             .values(_group=Value(1, output_field=IntegerField()))
             .annotate(
                 total=Sum("total_duration", default=datetime.timedelta(0)),
@@ -341,8 +363,13 @@ class TaskReportMixin(ExportMixin):
         }
 
     def get_billable_tasks_report_queryset(self, request):
-        time_trackers = self._billable_task_time_tracker_filter()
-        cumulative_duration_subq = self._billable_task_cumulative_duration_subquery()
+        after, before = self._billable_task_tracking_period_bounds(request)
+        time_trackers = self._billable_task_time_tracker_filter(
+            after=after, before=before
+        )
+        cumulative_duration_subq = self._billable_task_cumulative_duration_subquery(
+            after=after, before=before
+        )
         qs = (
             Task.objects.filter(
                 parent__isnull=True,
@@ -690,32 +717,106 @@ class TaskViewSet(BaseModelViewSet, TaskReportMixin):
         url_path="active-timetracker-users",
     )
     def active_timetracker_users(self, request, *args, **kwargs):
-        qs = (
-            User.objects.filter(time_trackers__is_active=True)
-            .annotate(
-                tasks=ArrayAgg(
-                    JSONObject(
-                        task_id=F("time_trackers__task_id"),
-                        task_name=F("time_trackers__task__name"),
-                        task_total_duration=F("time_trackers__task__timer_elapsed"),
-                        tracker_total_duration=F("time_trackers__total_duration"),
+
+        def _related_tracker_duration_subquery(*, extra_filter=Q()):
+            return (
+                TimeTracker.objects.filter(
+                    extra_filter,
+                    Q(task_id=OuterRef("task_id"))
+                    | Q(task__parent_id=OuterRef("task_id"))
+                    | Q(task__parent_version_id=OuterRef("task_id")),
+                )
+                .order_by()
+                .values(_group=Value(1, output_field=IntegerField()))
+                .annotate(total=Sum("total_duration", default=timedelta(0)))
+                .values("total")[:1]
+            )
+
+        zero = Value(timedelta(0), output_field=DurationField())
+        active_duration = Case(
+            When(
+                is_active=True,
+                started_at__isnull=False,
+                then=ExpressionWrapper(
+                    Now() - F("started_at"),
+                    output_field=DurationField(),
+                ),
+            ),
+            default=zero,
+            output_field=DurationField(),
+        )
+        user_task_only = Coalesce(
+            Subquery(
+                TimeTracker.objects.filter(
+                    user_id=OuterRef("user_id"),
+                    task_id=OuterRef("task_id"),
+                )
+                .order_by()
+                .values("user_id", "task_id")
+                .annotate(total=Sum("total_duration", default=timedelta(0)))
+                .values("total")[:1],
+                output_field=DurationField(),
+            ),
+            zero,
+        )
+        all_total = Coalesce(
+            Subquery(_related_tracker_duration_subquery(), output_field=DurationField()),
+            zero,
+        )
+        user_total = Coalesce(
+            Subquery(
+                _related_tracker_duration_subquery(
+                    extra_filter=Q(user_id=OuterRef("user_id"))
+                ),
+                output_field=DurationField(),
+            ),
+            zero,
+        )
+
+        tasks_subquery = (
+            TimeTracker.objects.filter(user_id=OuterRef("id"), is_active=True)
+            .order_by("task_id")
+            .values(
+                data=JSONObject(
+                    task_id=F("task_id"),
+                    task_name=F("task__name"),
+                    # task_total_duration=F("task__timer_elapsed"),
+                    # tracker_total_duration=F("total_duration"),
+                    timer_status=JSONObject(
+                        is_running=F("is_active"),
+                        started_at=F("started_at"),
+                        current_duration=ExpressionWrapper(
+                            user_task_only + active_duration,
+                            output_field=DurationField(),
+                        ),
+                        total_duration=ExpressionWrapper(
+                            all_total + active_duration,
+                            output_field=DurationField(),
+                        ),
+                        user_total_duration=ExpressionWrapper(
+                            user_total + active_duration,
+                            output_field=DurationField(),
+                        ),
                     ),
-                    filter=Q(time_trackers__is_active=True),
-                    ordering=("time_trackers__task_id",),
                 )
             )
+        )
+
+        qs = (
+            User.objects.filter(
+                Exists(
+                    TimeTracker.objects.filter(user_id=OuterRef("pk"), is_active=True)
+                )
+            )
+            .annotate(tasks=ArraySubquery(tasks_subquery))
             .values("id", "name", "tasks")
             .order_by("name", "id")
         )
 
         page = self.paginate_queryset(qs)
-        serializer = self.get_serializer(
-            page if page is not None else qs,
-            many=True,
-        )
         if page is not None:
-            return self.get_paginated_response(serializer.data)
-        return response.Response(serializer.data)
+            return self.get_paginated_response(page)
+        return response.Response(list(qs))
 
     @decorators.action(detail=False, methods=["get"], url_path="export/xlsx")
     def export_xlsx(self, request):
@@ -1825,13 +1926,18 @@ class TaskViewSet(BaseModelViewSet, TaskReportMixin):
 
 
 class ArchivedTaskViewSet(TaskViewSet):
-    queryset = queryset = (
+    queryset = (
         TaskArchive.objects.select_related(
             "parent",
+            "parent__project",
             "depends_on",
             "assignee",
             "assigned_by",
             "parent_version",
+            "project",
+            "customer_order",
+            "purchase_order",
+            "billing",
         )
         .prefetch_related("tagged_objects")
         .all()
@@ -1844,6 +1950,12 @@ class ArchivedTaskViewSet(TaskViewSet):
             count_revisions=Count("revisions"),
         )
     )
+    serializer_class = ArchivedTaskListSerializer
+    action_querysets = {}
+    action_serializers = {
+        **TaskViewSet.action_serializers,
+        "list": ArchivedTaskListSerializer,
+    }
     http_method_names = ["get", "patch"]
 
     @decorators.action(methods=["patch"], detail=True, url_path="unarchive")

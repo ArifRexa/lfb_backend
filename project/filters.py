@@ -504,16 +504,12 @@ class BillableTaskReportFilterSet(BaseModelFilterSet):
     client = filters.NumberFilter(field_name="project__client")
 
     is_timer_billable = filters.BooleanFilter(field_name="is_timer_billable")
-    timer_date_range = filters.DateFromToRangeFilter(method="filter_timer_date_range")
+
+    tracking_period = filters.DateFromToRangeFilter(method="filter_tracking_period")
+    timer_date_range = filters.DateFromToRangeFilter(method="filter_tracking_period")
     cumulative_hours = FloatRangeFilter(field_name="cumulative_hours")
 
-    def filter_timer_date_range(self, queryset, name, value):
-        if not value:
-            return queryset
-        if value.start is not None:
-            queryset = queryset.filter(max_timer_date__gte=value.start)
-        if value.stop is not None:
-            queryset = queryset.filter(min_timer_date__lte=value.stop)
+    def filter_tracking_period(self, queryset, name, value):
         return queryset
 
     class Meta:

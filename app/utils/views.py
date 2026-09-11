@@ -303,7 +303,10 @@ class ExportMixin:
         rename_columns = {
             k: v for k, v in (rename_columns or {}).items() if k in columns
         }
-        data = list(queryset.values(*columns))
+        if getattr(queryset, "_fields", None) is not None:
+            data = [{col: row.get(col) for col in columns} for row in queryset]
+        else:
+            data = list(queryset.values(*columns))
         rename_columns = rename_columns or {}
         ordered_column = ordered_column or []
         exclude_columns = exclude_columns or []
