@@ -1,15 +1,17 @@
 from django.db.models import Count, Exists, F, OuterRef
 from django.db.models.functions import JSONObject
+from django.shortcuts import get_object_or_404
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rest_framework import decorators
 
 from app.utils.views import BaseModelViewSet
 from purchase_order.filters import OrderFilterSet, ReceiveShipmentItemFilterSet
-from purchase_order.models import Order, ReceiveShipment
+from purchase_order.models import Order, OrderItem, ReceiveShipment
 from purchase_order.models.receive_shipment import ReceiveShipmentItem
 from purchase_order.serializers.receive_shipment import (
     ReceiveShipmentItemSerializer,
+    ReceiveShipmentPOItemSerializer,
     ReceiveShipmentPOSerializer,
     ReceiveShipmentSerializer,
 )
@@ -69,4 +71,21 @@ class ReceiveShipmentViewSet(BaseModelViewSet):
         )
         page = self.paginate_queryset(qs)
         serializer = ReceiveShipmentPOSerializer(page, many=True)
+        return self.get_paginated_response(serializer.data)
+
+    @decorators.action(
+        detail=False,
+        methods=["get"],
+        url_path=r"purchase-orders/(?P<purchase_order_id>\d+)/items",
+    )
+    def list_purchase_orders_items(self, request, purchase_order_id=None):
+
+        qs = (
+            OrderItem.objects.filter(order_id=purchase_order_id)
+            .select_related("product")
+            .prefetch_related("inventory_reservations")
+        )
+
+        page = self.paginate_queryset(qs)
+        serializer = ReceiveShipmentPOItemSerializer(page, many=True)
         return self.get_paginated_response(serializer.data)

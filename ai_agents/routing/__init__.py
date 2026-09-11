@@ -21,8 +21,11 @@ Connection Flow for Business Assistant:
 """
 
 from django.urls import re_path
-from ai_agents.consumers.professional_chatbot_consumer import ProfessionalChatbotConsumer
+
 from ai_agents.consumers.business_assistant_consumer import BusinessAssistantConsumer
+from ai_agents.consumers.professional_chatbot_consumer import (
+    ProfessionalChatbotConsumer,
+)
 
 websocket_urlpatterns = [
     # Project creation chatbot (existing)

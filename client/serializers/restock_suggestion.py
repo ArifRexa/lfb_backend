@@ -94,7 +94,9 @@ class RestockSuggestionListItemSerializer(BaseModelSerializer):
 class RestockSuggestionListSerializer(BaseModelSerializer):
     client_name = serializers.CharField(source="client.name", read_only=True)
     client_email = serializers.EmailField(source="client.email", read_only=True)
-    items = RestockSuggestionListItemSerializer(many=True, read_only=True)
+    count_items = serializers.IntegerField(read_only=True)
+    total_sold = serializers.IntegerField(read_only=True)
+    total_suggested = serializers.IntegerField(read_only=True)
 
     class Meta:
         model = RestockSuggestion
@@ -104,8 +106,10 @@ class RestockSuggestionListSerializer(BaseModelSerializer):
             "client_email",
             "status",
             "created_at",
-            "items",
             "date",
+            "count_items",
+            "total_sold",
+            "total_suggested",
         ]
 
 

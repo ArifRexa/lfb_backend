@@ -89,71 +89,6 @@ class InventoryLocationSerializer(BaseModelSerializer):
         read_only_fields = ["quantity_reserved", "quantity_incoming"]
 
 
-class InventoryReservationSerializer(BaseModelSerializer):
-    """Read-only view of location-level holds and incoming quantities."""
-
-    location = LocationSerializer(source="inventory_location.location", read_only=True)
-    product_name = serializers.CharField(source="product.name", read_only=True)
-    product_sku = serializers.CharField(source="product.sku", read_only=True)
-    source_type = serializers.SerializerMethodField()
-    source_label = serializers.SerializerMethodField()
-    restock_suggestion = serializers.IntegerField(
-        source="restock_suggestion_item.restock_suggestion_id",
-        read_only=True,
-        default=None,
-    )
-
-    class Meta:
-        model = InventoryReservation
-        fields = [
-            "id",
-            "inventory_location",
-            "location",
-            "product",
-            "product_name",
-            "product_sku",
-            "kind",
-            "quantity",
-            "status",
-            "released_at",
-            "note",
-            "restock_suggestion_item",
-            "restock_suggestion",
-            "customer_order_item",
-            "purchase_order_item",
-            "source_type",
-            "source_label",
-            "created_at",
-            "updated_at",
-        ]
-        read_only_fields = fields
-
-    def get_source_type(self, obj: InventoryReservation) -> str | None:
-        for field in InventoryReservation.SOURCE_FIELDS:
-            if getattr(obj, f"{field}_id", None):
-                return field
-        return None
-
-    def get_source_label(self, obj: InventoryReservation) -> str | None:
-        if obj.restock_suggestion_item_id:
-            item = obj.restock_suggestion_item
-            return (
-                f"Restock suggestion #{item.restock_suggestion_id} "
-                f"item #{obj.restock_suggestion_item_id}"
-            )
-        if obj.customer_order_item_id:
-            order = getattr(obj.customer_order_item, "order", None)
-            code = getattr(order, "code", None) or f"CO #{getattr(order, 'pk', '')}"
-            return f"{code} item #{obj.customer_order_item_id}"
-        if obj.purchase_order_item_id:
-            order = getattr(obj.purchase_order_item, "order", None)
-            code = (
-                getattr(order, "po_number", None) or f"PO #{getattr(order, 'pk', '')}"
-            )
-            return f"{code} item #{obj.purchase_order_item_id}"
-        return None
-
-
 class MiniProductSerializer(ClientProductNameSerializer):
     inventory_locations = InventoryLocationSerializer(many=True, read_only=True)
     quantity = serializers.IntegerField(read_only=True)
@@ -688,6 +623,7 @@ class ListFinishedProductSerializer(ProductVariantOnlyMiniSerializer):
             "minimum_order_quantity",
             "total_quantity",
             "reserved_quantity",
+            "available_quantity",
         ]
 
 
@@ -821,4 +757,87 @@ class ProductBasicInfoSerializer(BaseModelSerializer):
             "color",
             "minimum_order_quantity",
             "unit_price",
+        ]
+
+
+class InventoryReservationSerializer(BaseModelSerializer):
+    """Read-only view of location-level holds and incoming quantities."""
+
+    location = LocationSerializer(source="inventory_location.location", read_only=True)
+    source_type = serializers.SerializerMethodField()
+    source_label = serializers.SerializerMethodField()
+    restock_suggestion = serializers.IntegerField(
+        source="restock_suggestion_item.restock_suggestion_id",
+        read_only=True,
+        default=None,
+    )
+    representor_serializers = {
+        "product": ProductBasicInfoSerializer,
+    }
+
+    class Meta:
+        model = InventoryReservation
+        fields = [
+            "id",
+            "inventory_location",
+            "location",
+            "product",
+            "kind",
+            "quantity",
+            "status",
+            "released_at",
+            "note",
+            "restock_suggestion_item",
+            "restock_suggestion",
+            "customer_order_item",
+            "purchase_order_item",
+            "source_type",
+            "source_label",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = fields
+
+    def get_source_type(self, obj: InventoryReservation) -> str | None:
+        for field in InventoryReservation.SOURCE_FIELDS:
+            if getattr(obj, f"{field}_id", None):
+                return field
+        return None
+
+    def get_source_label(self, obj: InventoryReservation) -> str | None:
+        if obj.restock_suggestion_item_id:
+            item = obj.restock_suggestion_item
+            return (
+                f"Restock suggestion #{item.restock_suggestion_id} "
+                f"item #{obj.restock_suggestion_item_id}"
+            )
+        if obj.customer_order_item_id:
+            order = getattr(obj.customer_order_item, "order", None)
+            code = getattr(order, "code", None) or f"CO #{getattr(order, 'pk', '')}"
+            return f"{code} item #{obj.customer_order_item_id}"
+        if obj.purchase_order_item_id:
+            order = getattr(obj.purchase_order_item, "order", None)
+            code = (
+                getattr(order, "po_number", None) or f"PO #{getattr(order, 'pk', '')}"
+            )
+            return f"{code} item #{obj.purchase_order_item_id}"
+        return None
+
+
+class InventoryReservationMiniSerializer(BaseModelSerializer):
+    location = LocationSerializer(source="inventory_location.location", read_only=True)
+    representor_serializers = {
+        "product": ProductBasicInfoSerializer,
+    }
+
+    class Meta:
+        model = InventoryReservation
+        fields = [
+            "id",
+            "quantity",
+            "status",
+            "released_at",
+            "note",
+            "product",
+            "location",
         ]

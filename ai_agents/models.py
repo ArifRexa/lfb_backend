@@ -869,21 +869,42 @@ class Badge(ModelMixin):
             and self.hours_open >= 48
         )
 
-    def resolve(self, method="human", note=""):
+    def resolve(self, method="human", note="", *, recheck_parent=True, manual_dismiss=False):
         """Resolve this badge."""
         from django.utils import timezone
         self.resolved_at = timezone.now()
         self.resolution_method = method
         self.resolution_note = note
-        self.save(update_fields=[
+        update_fields = [
             "resolved_at", "resolution_method", "resolution_note", "updated_at",
-        ])
-        # Gap 1: re-evaluate parent so unverified manual resolves get caught
-        if method == "human":
+        ]
+        if manual_dismiss:
+            data = dict(self.resolution_data or {})
+            data["manual_dismiss"] = True
+            self.resolution_data = data
+            update_fields.append("resolution_data")
+        self.save(update_fields=update_fields)
+        if method == "human" and recheck_parent:
             self._schedule_parent_recheck()
-        # Gap 3: update persisted gamification stats for active (non-auto) resolves
         if method in ("human", "bravo"):
             self._update_gamification_stats()
+
+    @staticmethod
+    def compute_snooze_until(duration="24h", custom_until=None):
+        """Return the datetime a badge should reappear after snooze."""
+        from datetime import timedelta
+        from django.utils import timezone
+
+        now = timezone.now()
+        if duration == "4h":
+            return now + timedelta(hours=4)
+        if duration == "24h":
+            return now + timedelta(hours=24)
+        if duration == "3d":
+            return now + timedelta(days=3)
+        if duration == "custom":
+            return custom_until
+        raise ValueError(f"Unknown snooze duration: {duration}")
 
     def _schedule_parent_recheck(self):
         """Queue badge re-evaluation for the parent object after a human resolve.

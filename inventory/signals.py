@@ -116,7 +116,14 @@ def push_shopify_inventory_from_scout_on_inventory_location_save(
             instance.product.company.shopify_store_code
             or instance.client.company.shopify_store_code
         )
-        ShopifyInventoryService.push_shopify_inventory_from_scout(
-            inventory_locations=[instance],
-            shopify_store_code=shopify_store_code,
-        )
+        try:
+            ShopifyInventoryService.push_shopify_inventory_from_scout(
+                inventory_locations=[instance],
+                shopify_store_code=shopify_store_code,
+            )
+        except Exception as e:
+            logger.exception(
+                "Failed to push Shopify inventory from scout for inventory location %s %s",
+                instance.pk,
+                e,
+            )

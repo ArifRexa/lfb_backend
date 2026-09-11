@@ -22,10 +22,12 @@ class CustomItemListSchema(RootModel):
 
 
 class RestockSuggestionItemSchema(BaseModel):
-    """In-memory DTO used while building suggestions from Toast PMIX data.
+    """Legacy shape of the JSON ``RestockSuggestion.items`` column.
 
-    Persisted rows live in ``client.RestockSuggestionItem``; use
-    ``to_model_kwargs()`` to build one.
+    Kept only because historical migrations (client 0062/0063/0086) reference
+    it via ``SchemaField``. The live PMIX pipeline in
+    ``client.services.hattie_b`` builds unsaved ``client.RestockSuggestionItem``
+    model instances directly and validates them with ``full_clean``.
     """
 
     toast_product_identifier: str = ""
@@ -42,7 +44,16 @@ class RestockSuggestionItemSchema(BaseModel):
         default=0.0, description="The gross amount of the product sales"
     )
     is_active: bool = True
-    reject_reason: Literal["out_of_stock", "client_rejected", "overstock"] | None = None
+    reject_reason: (
+        Literal[
+            "out_of_stock",
+            "client_rejected",
+            "overstock",
+            "discontinued",
+            "not_in_scout",
+        ]
+        | None
+    ) = None
 
     @model_validator(mode="before")
     @classmethod
