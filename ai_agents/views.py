@@ -24,6 +24,7 @@ from ai_agents.serializers import (
     BadgeEscalateSerializer,
     BadgeListSerializer,
     BadgeResolveSerializer,
+    BadgeSnoozeSerializer,
     AuditBadgeSerializer,
     ChatSessionListSerializer,
     ChatSessionDetailSerializer,
@@ -428,6 +429,18 @@ class BadgeViewSet(BaseModelViewSet):
         "retrieve": BadgeDetailSerializer,
     }
 
+    @staticmethod
+    def _user_inbox_q(user):
+        return Q(owner=user) | Q(routed_to=user) | Q(escalated_to=user)
+
+    @classmethod
+    def _can_escalate_badge(cls, user, badge):
+        return (
+            badge.owner_id == user.id
+            or badge.escalated_to_id == user.id
+            or badge.routed_to.filter(pk=user.pk).exists()
+        )
+
     def _active_badge_qs(self):
         """Base queryset that excludes currently-snoozed badges.
 
@@ -453,9 +466,7 @@ class BadgeViewSet(BaseModelViewSet):
         user = self.request.user
         # The Badge Inbox is a personal work queue for every role. Company-wide
         # audit visibility belongs to the management dashboard, not the inbox.
-        return qs.filter(
-            Q(owner=user) | Q(routed_to=user) | Q(escalated_to=user)
-        ).distinct()
+        return qs.filter(self._user_inbox_q(user)).distinct()
 
     @extend_schema(
         description="Get badge count summary for the current user's nav avatar.",
@@ -471,7 +482,7 @@ class BadgeViewSet(BaseModelViewSet):
         # Exclude snoozed badges from the nav count so users aren't
         # alerted about items they've intentionally postponed.
         user_badges = Badge.objects.filter(
-            Q(owner=request.user) | Q(routed_to=request.user),
+            self._user_inbox_q(request.user),
             resolved_at__isnull=True,
         ).filter(
             Q(snoozed_until__isnull=True) | Q(snoozed_until__lte=now)
@@ -533,8 +544,12 @@ class BadgeViewSet(BaseModelViewSet):
         badge.resolve(
             method=ser.validated_data["resolution_method"],
             note=ser.validated_data.get("resolution_note", ""),
+            recheck_parent=False,
+            manual_dismiss=True,
         )
-        return response.Response(BadgeDetailSerializer(badge).data)
+        data = BadgeDetailSerializer(badge, context={"request": request}).data
+        data["message"] = "Badge marked as resolved."
+        return response.Response(data)
 
     @extend_schema(
         description="Escalate a blocking badge to another user.",
@@ -551,6 +566,13 @@ class BadgeViewSet(BaseModelViewSet):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
+        user = request.user
+        if not self._can_escalate_badge(user, badge):
+            return response.Response(
+                {"error": "Only the badge owner or a routed/escalated user can escalate this badge."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
         ser = BadgeEscalateSerializer(data=request.data)
         ser.is_valid(raise_exception=True)
 
@@ -563,6 +585,12 @@ class BadgeViewSet(BaseModelViewSet):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
+        if target.id == user.id:
+            return response.Response(
+                {"error": "Cannot escalate a badge to yourself."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
         badge.escalate(target)
         reason = ser.validated_data.get("reason", "")
         if reason:
@@ -571,7 +599,9 @@ class BadgeViewSet(BaseModelViewSet):
             )
             badge.save(update_fields=["resolution_note", "updated_at"])
 
-        return response.Response(BadgeDetailSerializer(badge).data)
+        data = BadgeDetailSerializer(badge, context={"request": request}).data
+        data["message"] = f"Badge escalated to {target.name}."
+        return response.Response(data)
 
     @extend_schema(
         description="Get badge digest grouped into 3 sections.",
@@ -585,29 +615,25 @@ class BadgeViewSet(BaseModelViewSet):
         snooze_filter = Q(snoozed_until__isnull=True) | Q(snoozed_until__lte=now)
 
         open_badges = list(Badge.objects.filter(
-            Q(owner=request.user) | Q(routed_to=request.user),
+            self._user_inbox_q(request.user),
             resolved_at__isnull=True,
         ).filter(snooze_filter).distinct().select_related("content_type").order_by(
             "-badge_type", "-created_at"
         ))
 
-        # Also include escalated badges from others (snooze filter applies here too)
-        escalated = list(Badge.objects.filter(
-            escalated_to=request.user,
-            resolved_at__isnull=True,
-        ).filter(snooze_filter).exclude(owner=request.user).select_related("content_type"))
-
+        # Escalated badges where user is only escalated_to (not owner/routed) are
+        # already included via _user_inbox_q; keep needs_attention type filter.
         needs_attention = [b for b in open_badges if b.badge_type in ("blocking", "warning")]
-        needs_attention.extend(escalated)
         bravo_can_help = [b for b in open_badges if b.badge_type == "bravo"]
         low_priority = [b for b in open_badges if b.badge_type == "info"]
 
         serializer = BadgeListSerializer
+        ser_ctx = {"request": request}
 
         return response.Response({
-            "needs_attention": serializer(needs_attention, many=True).data,
-            "bravo_can_help": serializer(bravo_can_help, many=True).data,
-            "low_priority": serializer(low_priority, many=True).data,
+            "needs_attention": serializer(needs_attention, many=True, context=ser_ctx).data,
+            "bravo_can_help": serializer(bravo_can_help, many=True, context=ser_ctx).data,
+            "low_priority": serializer(low_priority, many=True, context=ser_ctx).data,
             "summary": {
                 "needs_attention": len(needs_attention),
                 "bravo_can_help": len(bravo_can_help),
@@ -799,25 +825,54 @@ class BadgeViewSet(BaseModelViewSet):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        badges = Badge.objects.filter(
+        badges = self.get_queryset().filter(
             content_type=ct,
             object_id=object_id,
-        ).select_related("owner", "escalated_to").order_by("-created_at")
+        )
 
-        return response.Response(BadgeListSerializer(badges, many=True).data)
+        return response.Response(
+            BadgeListSerializer(badges, many=True, context={"request": request}).data
+        )
 
     @extend_schema(
         description=(
-            "Snooze a badge for 24 hours. The badge stays open in the DB but is "
-            "hidden from the queue until snoozed_until expires. Max 2 snoozes per spec."
+            "Snooze a badge. Presets: 4h, 24h, 3d, or custom snooze_until. "
+            "The badge stays open in the DB but is hidden from the queue until "
+            "snoozed_until expires. Max 2 snoozes per spec."
         ),
+        request=BadgeSnoozeSerializer,
         responses={200: BadgeListSerializer, 400: OpenApiResponse(description="Already snoozed max times or resolved")},
     )
     @decorators.action(detail=True, methods=["post"], url_path="snooze")
     def snooze(self, request, pk=None):
-        """Snooze this badge for 24 hours. Enforces max 2 snoozes per spec."""
-        from datetime import timedelta
+        """Snooze a badge or action-item badge. Enforces max 2 snoozes for operational badges."""
         badge = self.get_object()
+
+        ser = BadgeSnoozeSerializer(data=request.data or {})
+        ser.is_valid(raise_exception=True)
+        duration = ser.validated_data["duration"]
+        try:
+            until = Badge.compute_snooze_until(
+                duration=duration,
+                custom_until=ser.validated_data.get("snooze_until"),
+            )
+        except ValueError as exc:
+            return response.Response({"error": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+
+        if isinstance(badge, ActionItemBadge):
+            if badge.is_resolved:
+                return response.Response(
+                    {"error": "Cannot snooze a resolved badge."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            badge.snoozed_until = until
+            badge.action_status = "snoozed"
+            badge.save(update_fields=["snoozed_until", "action_status", "updated_at"])
+            badge.refresh_from_db()
+            data = ActionItemBadgeListSerializer(badge, context={"request": request}).data
+            data["message"] = f"Badge snoozed until {until.isoformat()}."
+            return response.Response(data)
+
         if badge.is_resolved:
             return response.Response(
                 {"error": "Cannot snooze a resolved badge."},
@@ -828,11 +883,14 @@ class BadgeViewSet(BaseModelViewSet):
                 {"error": "This badge has been snoozed the maximum number of times (2)."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
-        badge.snoozed_until = timezone.now() + timedelta(hours=24)
+
+        badge.snoozed_until = until
         badge.snooze_count = badge.snooze_count + 1
         badge.save(update_fields=["snoozed_until", "snooze_count", "updated_at"])
         badge.refresh_from_db()
-        return response.Response(BadgeListSerializer(badge).data)
+        data = BadgeListSerializer(badge, context={"request": request}).data
+        data["message"] = f"Badge snoozed until {until.isoformat()}."
+        return response.Response(data)
 
     # -----------------------------------------------------------------------
     # Action Item Badge endpoints (Fireflies + email action items)
@@ -919,23 +977,6 @@ class BadgeViewSet(BaseModelViewSet):
             )
 
         badge.link_to_task(task)
-        badge.refresh_from_db()
-        return response.Response(ActionItemBadgeListSerializer(badge).data)
-
-    @extend_schema(
-        description="Snooze an action item badge for 24 hours.",
-        responses={200: ActionItemBadgeListSerializer},
-    )
-    @decorators.action(detail=True, methods=["post"], url_path="snooze")
-    def snooze(self, request, pk=None):
-        badge = self._get_action_item_badge(pk, request)
-        if isinstance(badge, response.Response):
-            return badge
-
-        from datetime import timedelta
-        badge.snoozed_until = timezone.now() + timedelta(hours=24)
-        badge.action_status = "snoozed"
-        badge.save(update_fields=["snoozed_until", "action_status"])
         badge.refresh_from_db()
         return response.Response(ActionItemBadgeListSerializer(badge).data)
 
