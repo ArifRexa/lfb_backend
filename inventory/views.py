@@ -806,15 +806,9 @@ class ShopifyLocationViewSet(BaseModelViewSet):
             data=request.data, context=self.get_serializer_context()
         )
         serializer.is_valid(raise_exception=True)
-        store_code = serializer.validated_data["store_code"]
-        try:
-            ShopifyInventoryService.pull_shopify_locations(store_code)
-        except ValueError as exc:  # no company mapped to this store code
-            raise ValidationError({"store_code": str(exc)})
-        queryset = self.filter_queryset(self.get_queryset()).filter(
-            company__shopify_store_code__iexact=store_code
-        )
-        return Response(self.get_serializer(queryset, many=True).data)
+        data = serializer.sync(validated_data=serializer.validated_data)
+        page = self.paginate_queryset(data)
+        return self.get_paginated_response(page)
 
 
 class ShopifyInventoryWebhookView(APIView):

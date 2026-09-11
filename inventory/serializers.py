@@ -5,7 +5,9 @@ from rest_framework import serializers
 from rest_framework.exceptions import APIException
 
 from app.utils.serializers import BaseModelSerializer
+from client.models import Company
 from inventory.constants import VariantTypeChoices
+from inventory.integration.shopify.services import ShopifyInventoryService
 from inventory.models import (
     FinishedProduct,
     InventoryLocation,
@@ -40,30 +42,36 @@ class ShopifyLocationSyncSerializer(serializers.Serializer):
         UserRoleChoices.COMPANY_MANAGER,
     )
 
-    store_code = serializers.CharField(
+    shopify_store_code = serializers.CharField(
         required=False,
         allow_blank=True,
-        help_text="Shopify store code, e.g. 'lfb-scout'. Ignored for client roles.",
+        help_text="Shopify store code, e.g. 'lfb-scout'. Either company or shopify_store_code is required.",
+    )
+    company = serializers.PrimaryKeyRelatedField(
+        queryset=Company.objects.all(),
+        required=False,
+        help_text="Company to sync locations for. Either company or shopify_store_code is required.",
     )
 
     def validate(self, attrs: dict) -> dict:
-        user = self.context["request"].user
-        company = getattr(user, "company", None)
-        own = (
-            getattr(company, "shopify_store_code", "")
-            or getattr(user, "shopify_store_code", "")
-            or ""
-        ).strip()
-        if user.role in self.CLIENT_ROLES:
-            store_code = own
-        else:
-            store_code = (attrs.get("store_code") or own).strip()
-        if not store_code:
+        if not attrs.get("company") and not attrs.get("shopify_store_code"):
             raise serializers.ValidationError(
-                {"store_code": "store_code is required."}
+                {"company": "Either company or shopify_store_code is required."}
             )
-        attrs["store_code"] = store_code.lower()
         return attrs
+
+    def sync(self, validated_data: dict) -> dict:
+        if validated_data.get("company"):
+            company = validated_data.get("company")
+            shopify_store_code = company.shopify_store_code or ""
+        else:
+            shopify_store_code = validated_data.get("shopify_store_code") or ""
+
+        data = ShopifyInventoryService.pull_shopify_locations(shopify_store_code)
+
+        return ShopifyLocationSerializer(
+            ShopifyLocation.objects.filter(company=company), many=True
+        ).data
 
 
 class ClientProductNameSerializer(BaseModelSerializer):
