@@ -339,7 +339,7 @@ def generate_proposal_sections(
       }
     """
     from ai_agents.agents.base import get_llm
-from ai_agents.observability.invoke import invoke_with_trace
+    from ai_agents.observability.invoke import invoke_with_trace
     from ai_agents.services.proposal_skills import compose_rules_prompt
 
     resolved_project_type = project_type or "other"
