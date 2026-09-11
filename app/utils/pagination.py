@@ -1,10 +1,11 @@
 from collections import OrderedDict
+
+from rest_framework import response
 from rest_framework.pagination import (
     CursorPagination,
     LimitOffsetPagination,
     PageNumberPagination,
 )
-from rest_framework import response
 
 
 class StandardPagination(PageNumberPagination):
@@ -46,7 +47,7 @@ class InvoiceDueDateCursorPagination(CursorPagination):
 
 class ProductVariantCursorPagination(CursorPagination):
     page_size = 20
-    ordering = ("order", "id")
+    ordering = ("size_rank", "color", "name", "id")
 
     def get_ordering(self, request, queryset, view):
-        return ("order", "id")
+        return ("size_rank", "color", "name", "id")

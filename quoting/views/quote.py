@@ -14,6 +14,7 @@ from rest_framework.response import Response
 
 from app.utils.filters import AudienceFilter, client_company_audience_lookups
 from app.utils.ordering import CustomOrderingFilter
+from quoting.filters import QuoteFilterSet
 from quoting.models import (
     PricingRule,
     Quote,
@@ -123,7 +124,7 @@ class QuoteViewSet(viewsets.ModelViewSet):
         CustomOrderingFilter,
         AudienceFilter,
     ]
-    filterset_fields = ["status", "client", "project"]
+    filterset_class = QuoteFilterSet
     search_fields = ["code", "title", "client__name"]
     ordering = ["-created_at"]
     ordering_fields = [

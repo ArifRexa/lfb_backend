@@ -398,6 +398,11 @@ CELERY_BEAT_SCHEDULE = {
         "task": "ai_agents.detect_audit_patterns",
         "schedule": crontab(hour=6, minute=30, day_of_week=1),  # Monday 6:30 AM
     },
+    # Restock: Wednesday 9 AM CT reminder for unanswered Monday emails
+    "send-restock-suggestions-without-action": {
+        "task": "client.send_restock_suggestions_without_action",
+        "schedule": crontab(hour=9, minute=0, day_of_week=3),
+    },
     # Restock: Thursday 9 AM CT auto-reject unapproved suggestions
     "auto-reject-unapproved-restock-suggestions": {
         "task": "client.auto_reject_unapproved_restock_suggestions",
@@ -817,6 +822,7 @@ ENVIRONMENT = env.str("ENVIRONMENT", "development" if DEBUG else "production")
 
 EMAIL_BACKEND = "app.utils.backends.email.GmailBackend"
 DEFAULT_FROM_EMAIL = "scout@wearelfb.com"
+EMAIL_RECIPIENTS_OVERRIDE = env.list("EMAIL_RECIPIENTS_OVERRIDE", default=[])
 APP_FRONTEND_BASE_URL = os.getenv("APP_FRONTEND_BASE_URL", "lfb.new901.io")
 
 
@@ -826,3 +832,10 @@ CACHES = {
         "LOCATION": os.getenv("REDIS_CACHE_URL", "redis://localhost:6379"),
     }
 }
+
+
+AWS_S3_OBJECT_PARAMETERS = {
+    "CacheControl": "public, max-age=2592000",
+}
+
+APP_URL = os.getenv("APP_URL", "https://lfb-api.new901.io")

@@ -4,7 +4,6 @@ import logging
 import os
 from collections import defaultdict
 from datetime import timedelta
-from decimal import Decimal, InvalidOperation
 from html import escape
 from urllib.parse import urlencode
 
@@ -12,7 +11,7 @@ from django.conf import settings
 from django.contrib.contenttypes.models import ContentType
 from django.core import signing
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Q, QuerySet, Sum
 from django.utils import timezone
 from environs import Env
 from rest_framework.exceptions import ValidationError
@@ -20,18 +19,20 @@ from rest_framework_simplejwt.tokens import RefreshToken
 
 from client.constants import (
     RESTOCK_LINK_MAX_AGE_SECONDS,
+    RestockRejectReasonChoices,
     RestockSuggestionStatusChoices,
 )
 from client.models import Order as COrder
 from client.models import OrderItem as COItem
-from client.models import RestockSuggestion
-from client.schemas import CustomItemSchema
-from client.services.packing_slip import create_packing_slip_file
+from client.models import RestockSuggestion, RestockSuggestionItem
+from client.schemas import CustomItemListSchema, CustomItemSchema
+from client.services.packing_slip import create_pick_list_file
 from inventory.models import Product
 from library.constants import AssetTypeChoices, FileTypeChoices
 from library.models import Asset
 from project.models import Project, Task, TaskAsset
 from user.lookups import get_katie_user
+from user.models import ClientUser
 
 env = Env()
 env.read_env()
@@ -50,15 +51,25 @@ ACTIVE_RESTOCK_STATUSES = {
 }
 
 
-def _as_item_dict(item) -> dict:
-    if isinstance(item, dict):
-        return dict(item)
-    if hasattr(item, "model_dump"):
-        return item.model_dump()
-    return dict(item)
+ITEM_EDITABLE_FIELDS = (
+    "toast_product_identifier",
+    "product_name",
+    "image",
+    "quantity_sold",
+    "quantity_suggested",
+    "quantity_accepted",
+    "minimum_order_quantity",
+    "gross_amount",
+    "is_active",
+    "reject_reason",
+)
 
 
-def _item_product_id(row: dict) -> int | None:
+def _row_product_id(row: dict) -> int | None:
+    """Product PK from a payload row (``product`` instance or ``product_id``)."""
+    product = row.get("product")
+    if product is not None:
+        return int(getattr(product, "pk", product))
     raw = row.get("product_id")
     if raw in (None, ""):
         return None
@@ -68,103 +79,103 @@ def _item_product_id(row: dict) -> int | None:
         return None
 
 
-def _item_reserved_quantity(row: dict) -> int:
-    raw = row.get("quantity_reserved")
-    if raw in (None, "", False):
-        return 0
-    try:
-        return max(0, int(raw))
-    except (TypeError, ValueError):
-        return 0
-
-
-def _desired_reserved_quantity(row: dict) -> int:
-    if row.get("quantity_accepted") is not None:
-        try:
-            return max(0, int(row["quantity_accepted"]))
-        except (TypeError, ValueError):
-            pass
-    try:
-        return max(0, int(row.get("quantity_suggested") or 0))
-    except (TypeError, ValueError):
-        return 0
-
-
 @transaction.atomic
-def _apply_reservation_deltas(deltas: dict[int, int]) -> None:
-    """Apply signed deltas to Product.reserved_quantity (floored at 0).
+def upsert_restock_items(
+    restock_suggestion: RestockSuggestion, rows: list[dict] | None
+) -> list[RestockSuggestionItem]:
+    """Replace the suggestion's lines with ``rows`` (the nested ``items`` payload).
 
-    Must run inside a transaction because ``select_for_update`` requires one.
-    Nested ``atomic`` (e.g. from serializer/model ``save``) is fine (savepoint).
+    Rows carrying an ``id`` that belongs to this suggestion update that line;
+    rows without one create a new line; existing lines absent from the payload
+    are deleted (their holds go with them via FK cascade). Products are
+    resolved within the client's tenant boundary (explicit ``product`` /
+    ``product_id`` first, then the Toast identifier). When the suggestion is
+    still open the location-level holds are re-synced per line.
+    Returns the ordered list of items.
     """
-    if not deltas:
-        return
-    products = list(
-        Product.objects.select_for_update().filter(pk__in=deltas.keys()).order_by("pk")
-    )
-    for product in products:
-        product.reserved_quantity = max(
-            0, int(product.reserved_quantity or 0) + deltas[product.pk]
-        )
-    Product.objects.bulk_update(products, ["reserved_quantity"])
+    from inventory.services.reservation import sync_restock_item_reservations
 
+    if rows is None:
+        return list(restock_suggestion.items.order_by("ordering", "id"))
 
-def sync_restock_item_reservations(old_items, new_items) -> list[dict]:
-    """Sync Product.reserved_quantity to match edited suggestion lines.
+    existing = {
+        item.pk: item
+        for item in RestockSuggestionItem.objects.select_for_update(of=("self",))
+        .filter(restock_suggestion_id=restock_suggestion.pk)
+        .order_by("id")
+    }
+    resolved_products = _resolve_products_for_rows(restock_suggestion.client_id, rows)
 
-    Desired reserve per line is ``quantity_accepted`` when set, else
-    ``quantity_suggested``. Matched by ``product_id``. Returns new items with
-    ``quantity_reserved`` rewritten to the desired amounts.
-    """
-    old_by_product: dict[int, int] = defaultdict(int)
-    for item in old_items or []:
-        row = _as_item_dict(item)
-        product_id = _item_product_id(row)
-        if product_id is None:
-            continue
-        old_by_product[product_id] += _item_reserved_quantity(row)
+    seen_ids: set[int] = set()
+    to_create: list[RestockSuggestionItem] = []
+    to_update: list[RestockSuggestionItem] = []
+    ordered: list[RestockSuggestionItem] = []
 
-    normalized: list[dict] = []
-    new_by_product: dict[int, int] = defaultdict(int)
-    for item in new_items or []:
-        row = _as_item_dict(item)
-        product_id = _item_product_id(row)
-        if product_id is None:
-            normalized.append(row)
-            continue
-        desired = _desired_reserved_quantity(row)
-        row["quantity_reserved"] = desired
-        new_by_product[product_id] += desired
-        normalized.append(row)
+    for index, (row, product) in enumerate(zip(rows, resolved_products)):
+        raw_id = row.get("id")
+        item = existing.get(int(raw_id)) if raw_id not in (None, "") else None
+        if item is None:
+            item = RestockSuggestionItem(restock_suggestion=restock_suggestion)
+            payload = {
+                field: row[field] for field in ITEM_EDITABLE_FIELDS if field in row
+            }
+            if "quantity_accepted" not in payload:
+                payload["quantity_accepted"] = int(
+                    payload.get("quantity_suggested") or 0
+                )
+            for field, value in payload.items():
+                setattr(item, field, value)
+            if product is not None:
+                item.product = product
+                if not item.product_name:
+                    item.product_name = product.name
+                if not item.minimum_order_quantity:
+                    item.minimum_order_quantity = int(
+                        product.minimum_order_quantity or 0
+                    )
+            item.ordering = int(
+                row.get("ordering") if row.get("ordering") is not None else index
+            )
+            to_create.append(item)
+        else:
+            seen_ids.add(item.pk)
+            for field in ITEM_EDITABLE_FIELDS:
+                if field in row:
+                    setattr(item, field, row[field])
+            if (
+                "product" in row
+                or "product_id" in row
+                or "toast_product_identifier" in row
+            ):
+                item.product = product
+            item.ordering = int(
+                row.get("ordering") if row.get("ordering") is not None else index
+            )
+            to_update.append(item)
+        if item.reject_reason is None:
+            item.reject_reason = ""
+        if item.is_active is None:
+            item.is_active = True
+        ordered.append(item)
 
-    deltas: dict[int, int] = {}
-    for product_id in set(old_by_product) | set(new_by_product):
-        delta = new_by_product.get(product_id, 0) - old_by_product.get(product_id, 0)
-        if delta:
-            deltas[product_id] = delta
-    _apply_reservation_deltas(deltas)
-    return normalized
+    removed_ids = set(existing) - seen_ids
+    if removed_ids:
+        # Per-row delete so InventoryReservation post_delete recomputes counters.
+        for item in existing.values():
+            if item.pk in removed_ids:
+                item.delete()
 
+    for item in to_update:
+        item.save()
+    for item in to_create:
+        item.save()
 
-def release_restock_item_reservations(items) -> list[dict]:
-    """Release all line reservations from Product and zero ``quantity_reserved``.
+    if restock_suggestion.status in ACTIVE_RESTOCK_STATUSES:
+        for item in ordered:
+            item.restock_suggestion = restock_suggestion
+        sync_restock_item_reservations(ordered)
 
-    Safe to call repeatedly: lines with ``quantity_reserved`` already 0/None
-    are skipped.
-    """
-    normalized: list[dict] = []
-    deltas: dict[int, int] = defaultdict(int)
-    for item in items or []:
-        row = _as_item_dict(item)
-        product_id = _item_product_id(row)
-        reserved = _item_reserved_quantity(row)
-        if product_id is not None and reserved:
-            deltas[product_id] -= reserved
-        if product_id is not None:
-            row["quantity_reserved"] = 0
-        normalized.append(row)
-    _apply_reservation_deltas(dict(deltas))
-    return normalized
+    return ordered
 
 
 # Statuses auto-rejected on the Thursday deadline. Intentionally narrower than
@@ -181,8 +192,8 @@ def auto_reject_unapproved_restock_suggestions() -> dict:
 
     Targets suggestions still in pending / email_sent / review.
     Leaves approved, client_approved, and already-rejected suggestions unchanged.
-    Releases Product.reserved_quantity for each suggestion's items, then uses
-    per-row save() so rejected_at and reject notifications are applied.
+    Uses per-row save() so the status hook releases each item's holds and
+    rejected_at is applied.
     Sends a missed-restock email for email_sent / review rejections (not pending);
     email failures are logged and do not roll back the rejection.
     """
@@ -197,9 +208,9 @@ def auto_reject_unapproved_restock_suggestions() -> dict:
 
     for suggestion in queryset.iterator():
         prior_status = suggestion.status
-        suggestion.items = release_restock_item_reservations(suggestion.items)
+        # on_status_rejected (via save) releases the items' location-level holds.
         suggestion.status = RestockSuggestionStatusChoices.REJECTED
-        suggestion.save(update_fields=["status", "items"])
+        suggestion.save(update_fields=["status"])
         rejected_ids.append(suggestion.pk)
 
         if prior_status == RestockSuggestionStatusChoices.PENDING:
@@ -218,6 +229,49 @@ def auto_reject_unapproved_restock_suggestions() -> dict:
     return {
         "rejected_count": len(rejected_ids),
         "rejected_ids": rejected_ids,
+    }
+
+
+def send_restock_suggestions_without_action_emails() -> dict:
+    """Send Wednesday reminders for this week's unanswered restock emails.
+
+    Targets suggestions still in email_sent whose Monday email went out this
+    week (Central). Leaves approved, client_approved, rejected, pending, and
+    review suggestions unchanged. Email failures are logged and do not stop
+    the remaining sends.
+    """
+    from client.services.sales_report_email import send_restock_followup_email
+
+    now = timezone.localtime()
+    week_start = (now - timedelta(days=now.weekday())).replace(
+        hour=0, minute=0, second=0, microsecond=0
+    )
+
+    queryset = (
+        RestockSuggestion.objects.filter(
+            status=RestockSuggestionStatusChoices.EMAIL_SENT,
+            email_sent_at__gte=week_start,
+        )
+        .select_related("client")
+        .order_by("id")
+    )
+
+    sent_ids: list[int] = []
+    for suggestion in queryset.iterator():
+        try:
+            send_restock_followup_email(suggestion)
+            sent_ids.append(suggestion.pk)
+        except Exception:
+            logger.exception(
+                "Failed to send restock follow-up email for "
+                "suggestion_id=%s client_id=%s",
+                suggestion.pk,
+                suggestion.client_id,
+            )
+
+    return {
+        "sent_count": len(sent_ids),
+        "sent_ids": sent_ids,
     }
 
 
@@ -286,29 +340,6 @@ def validate_restock_action_token(
         raise signing.BadSignature("Invalid restock action token payload")
 
 
-def _nonnegative_integer(value, field_name: str) -> int:
-    """Normalize quantities stored in the suggestion JSON."""
-    if isinstance(value, bool) or value is None:
-        raise ValidationError(
-            {"items": [f"{field_name} must be a non-negative integer."]}
-        )
-    try:
-        decimal_value = Decimal(str(value))
-    except (InvalidOperation, TypeError, ValueError) as exc:
-        raise ValidationError(
-            {"items": [f"{field_name} must be a non-negative integer."]}
-        ) from exc
-    if (
-        not decimal_value.is_finite()
-        or decimal_value < 0
-        or decimal_value != decimal_value.to_integral_value()
-    ):
-        raise ValidationError(
-            {"items": [f"{field_name} must be a non-negative integer."]}
-        )
-    return int(decimal_value)
-
-
 def _minimum_order_quantity_message(product: Product, quantity: int) -> str | None:
     minimum = int(product.minimum_order_quantity or 0)
     if minimum and quantity < minimum:
@@ -330,119 +361,60 @@ def _client_product_ids(client_id: int, requested_ids: set[int]) -> set[int]:
     )
 
 
-def _resolve_restock_rows(
-    restock_suggestion: RestockSuggestion,
-    rows: list[dict] | None = None,
-    *,
-    lock_products: bool = False,
-) -> tuple[list[tuple[int, dict, Product | None]], dict[int, Product]]:
-    """Resolve item JSON to tenant-scoped products.
-
-    Explicit product IDs and Toast identifiers use the same client/company
-    boundary.  This is important because public suggestion links can edit the
-    item JSON without an authenticated user.
-    """
-    rows = list(rows if rows is not None else restock_suggestion.items or [])
-    requested_ids: set[int] = set()
-    for row in rows:
-        if not isinstance(row, dict) or not row.get("product_id"):
-            continue
-        try:
-            requested_ids.add(int(row["product_id"]))
-        except (TypeError, ValueError):
-            continue
-
-    scoped_ids = _client_product_ids(restock_suggestion.client_id, requested_ids)
-    candidate_products = Product.objects.filter(
-        Q(pk__in=scoped_ids)
-        | Q(client_id=restock_suggestion.client_id)
-        | Q(company__users=restock_suggestion.client_id)
-    ).distinct()
-    products_by_id = {product.pk: product for product in candidate_products}
-
+def _client_products_by_toast_id(client_id: int) -> dict[str, Product]:
     products_by_toast_id: dict[str, Product] = {}
-    for product in products_by_id.values():
+    candidates = Product.objects.filter(
+        Q(client_id=client_id) | Q(company__users=client_id)
+    ).distinct()
+    for product in candidates:
         additional_info = product.additional_info or {}
         identifier = additional_info.get("toast_product_identifier")
         if isinstance(identifier, str) and identifier.strip():
             products_by_toast_id[identifier.strip().casefold()] = product
+    return products_by_toast_id
 
-    initially_resolved = []
-    matched_ids = set()
-    for index, raw_row in enumerate(rows):
-        row = dict(raw_row) if isinstance(raw_row, dict) else {}
+
+def _resolve_products_for_rows(
+    client_id: int, rows: list[dict]
+) -> list[Product | None]:
+    """Resolve payload rows to tenant-scoped products (one entry per row).
+
+    Explicit product IDs and Toast identifiers use the same client/company
+    boundary. This matters because public suggestion links can edit lines
+    without an authenticated user.
+    """
+    requested_ids: set[int] = set()
+    for row in rows:
+        product_id = _row_product_id(row)
+        if product_id is not None:
+            requested_ids.add(product_id)
+
+    scoped_ids = _client_product_ids(client_id, requested_ids)
+    products_by_id = {
+        product.pk: product for product in Product.objects.filter(pk__in=scoped_ids)
+    }
+    products_by_toast_id = _client_products_by_toast_id(client_id)
+    for product in products_by_id.values():
+        additional_info = product.additional_info or {}
+        identifier = additional_info.get("toast_product_identifier")
+        if isinstance(identifier, str) and identifier.strip():
+            products_by_toast_id.setdefault(identifier.strip().casefold(), product)
+
+    resolved: list[Product | None] = []
+    for row in rows:
         product = None
-        try:
-            product_id = int(row.get("product_id")) if row.get("product_id") else None
-        except (TypeError, ValueError):
-            product_id = None
+        product_id = _row_product_id(row)
         if product_id in scoped_ids:
             product = products_by_id.get(product_id)
         if product is None:
             toast_id = row.get("toast_product_identifier")
             if isinstance(toast_id, str):
                 product = products_by_toast_id.get(toast_id.strip().casefold())
-        if product is not None:
-            matched_ids.add(product.pk)
-        initially_resolved.append((index, row, product))
-
-    # PostgreSQL does not allow SELECT FOR UPDATE with DISTINCT. Resolve first,
-    # then lock only the matched Product rows in a stable order.
-    if lock_products and matched_ids:
-        products_by_id = {
-            product.pk: product
-            for product in Product.objects.select_for_update()
-            .filter(pk__in=matched_ids)
-            .order_by("pk")
-        }
-        resolved = [
-            (index, row, products_by_id.get(product.pk) if product else None)
-            for index, row, product in initially_resolved
-        ]
-    else:
-        resolved = initially_resolved
-        products_by_id = {
-            product_id: product
-            for product_id, product in products_by_id.items()
-            if product_id in matched_ids
-        }
-    return resolved, products_by_id
+        resolved.append(product)
+    return resolved
 
 
-@transaction.atomic
-def create_co_order_from_restock_suggestion(
-    restock_suggestion: RestockSuggestion,
-) -> COrder | None:
-    """Convert one approved suggestion into a customer order."""
-    client = restock_suggestion.client
-    resolved, _ = _resolve_restock_rows(
-        restock_suggestion,
-        restock_suggestion.items,
-        lock_products=True,
-    )
-    quantities_by_product: dict[int, int] = defaultdict(int)
-    products_by_id: dict[int, Product] = {}
-    unmatched_items: list[dict] = []
-    for _, row, product in resolved:
-        accepted = _nonnegative_integer(
-            row.get("quantity_accepted", row.get("quantity_suggested", 0)),
-            "quantity_accepted",
-        )
-        if product is None:
-            toast_id = row.get("toast_product_identifier")
-            custom_item = CustomItemSchema(
-                name=str(row.get("product_name") or toast_id),
-                quantity=accepted,
-            )
-            unmatched_items.append(custom_item.model_dump(exclude_none=True))
-            continue
-        if message := _minimum_order_quantity_message(product, accepted):
-            raise ValidationError({"items": [message]})
-        quantities_by_product[product.pk] += accepted
-        products_by_id[product.pk] = product
-    if not quantities_by_product and not unmatched_items:
-        return None
-
+def _get_restock_project(client: ClientUser) -> Project:
     restock_project = Project.objects.filter(
         client=client,
         name=f"Restock: {client.name}",
@@ -452,9 +424,72 @@ def create_co_order_from_restock_suggestion(
             client=client,
             name=f"Restock: {client.name}",
         )
+    return restock_project
+
+
+@transaction.atomic
+def create_co_order_from_restock_suggestion(
+    restock_suggestion: RestockSuggestion,
+) -> COrder | None:
+    """Convert one approved suggestion into a customer order."""
+    client = restock_suggestion.client
+    items = list(
+        restock_suggestion.items.filter(is_active=True)
+        .select_related("product", "product__parent")
+        .order_by("ordering", "id")
+    )
+    # Lines saved before their product existed may resolve now via Toast id.
+    products_by_toast_id: dict[str, Product] | None = None
+    matched_ids: set[int] = set()
+    resolved: list[tuple[RestockSuggestionItem, Product | None]] = []
+    for item in items:
+        product = item.product
+        if product is None and item.toast_product_identifier:
+            if products_by_toast_id is None:
+                products_by_toast_id = _client_products_by_toast_id(client.pk)
+            product = products_by_toast_id.get(
+                item.toast_product_identifier.strip().casefold()
+            )
+        if product is not None:
+            matched_ids.add(product.pk)
+        resolved.append((item, product))
+
+    # PostgreSQL does not allow SELECT FOR UPDATE with DISTINCT. Resolve first,
+    # then lock only the matched Product rows in a stable order.
+    locked: dict[int, Product] = {}
+    if matched_ids:
+        locked = {
+            product.pk: product
+            for product in Product.objects.select_for_update(of=("self",))
+            .select_related("parent")
+            .filter(pk__in=matched_ids)
+            .order_by("pk")
+        }
+
+    quantities_by_product: dict[int, int] = defaultdict(int)
+    products_by_id: dict[int, Product] = {}
+    unmatched_items: list[dict] = []
+    for item, product in resolved:
+        accepted = int(item.quantity_accepted or 0)
+        if product is None:
+            custom_item = CustomItemSchema(
+                name=str(item.product_name or item.toast_product_identifier),
+                quantity=accepted,
+            )
+            unmatched_items.append(custom_item.model_dump(exclude_none=True))
+            continue
+        product = locked.get(product.pk, product)
+        if message := _minimum_order_quantity_message(product, accepted):
+            raise ValidationError({"items": [message]})
+        quantities_by_product[product.pk] += accepted
+        products_by_id[product.pk] = product
+    if not quantities_by_product and not unmatched_items:
+        return None
+
+    restock_project = _get_restock_project(client)
 
     description_rows = [
-        "<table>",
+        "<table id='order-products'>",
         "<tr><th>Product</th><th>SKU</th><th>Quantity</th></tr>",
     ]
     for product_id, quantity in quantities_by_product.items():
@@ -480,7 +515,7 @@ def create_co_order_from_restock_suggestion(
 
     task = Task.objects.create(
         project=restock_project,
-        name=f"{format_restock_week_label(restock_suggestion.date)}-{client.name}: Restock",
+        name=f"Restock: {format_restock_week_label(restock_suggestion.date)}-{client.name}",
         description="".join(description_rows),
         assignee=get_katie_user(),  # Manually Assign to Katie
     )
@@ -510,7 +545,7 @@ def create_co_order_from_restock_suggestion(
         )
     COItem.objects.bulk_create(co_items)
 
-    packing_slip_file = create_packing_slip_file(corder)
+    packing_slip_file = create_pick_list_file(corder)
     asset = Asset.objects.create(
         file=packing_slip_file,
         asset_type=AssetTypeChoices.TASK_ATTACHMENT,
@@ -523,3 +558,159 @@ def create_co_order_from_restock_suggestion(
     TaskAsset.objects.create(task=task, asset=asset)
 
     return corder
+
+
+def create_restock_order_task_from_co(order: COrder):
+    if order.task:
+        raise ValidationError("Order already has a task")
+
+    restock_project = _get_restock_project(order.client)
+    description_rows = [
+        "<table id='order-products'>",
+        "<tr><th>Product</th><th>SKU</th><th>Quantity</th></tr>",
+    ]
+    order_items: QuerySet[COItem] = order.items.all()
+    custom_items = order.custom_items
+
+    for item in order_items:
+        description_rows.append(
+            "<tr>"
+            f"<td>{escape(item.product.name)}</td>"
+            f"<td>{escape(item.product.sku or '')}</td>"
+            f"<td>{item.quantity}</td>"
+            "</tr>"
+        )
+    if custom_items:
+        custom_items = CustomItemListSchema.model_validate(custom_items)
+        description_rows.append('<tr><td colspan="3">&nbsp;</td></tr>')
+        description_rows.append(
+            '<tr><td colspan="3"><em>These products are not in the system:</em></td></tr>'
+        )
+        for item in custom_items:
+            description_rows.append(
+                f"<tr><td>{escape(item.display_name) + ' (' + item.name + ')' if item.name else ''}</td><td></td>"
+                f"<td>{item.quantity}</td></tr>"
+            )
+    description_rows.append("</table>")
+    task = Task.objects.create(
+        project=restock_project,
+        name=f"Restock: {format_restock_week_label(order.order_date)}-{order.client.name}",
+        description="".join(description_rows),
+        assignee=get_katie_user(),  # Manually Assign to Katie,
+        customer_order=order,
+    )
+    order.task = task
+    order.save(update_fields=["task"])
+
+    packing_slip_file = create_pick_list_file(order)
+    asset = Asset.objects.create(
+        file=packing_slip_file,
+        asset_type=AssetTypeChoices.TASK_ATTACHMENT,
+        file_type=FileTypeChoices.DOCUMENT,
+        content_type=ContentType.objects.get_for_model(task),
+        object_id=task.pk,
+        details=f"Packing slip for {order.code}",
+        tags=["packing_slip", order.code],
+    )
+    TaskAsset.objects.create(task=task, asset=asset)
+
+    return task
+
+
+def _inventory_map_for_items(items: list[RestockSuggestionItem]) -> dict[int, dict]:
+    """Current on-hand / reserved snapshot for the items' products.
+
+    ``in_hands`` is the live sum of location quantities so a stock change is
+    visible even if ``Product.total_quantity`` is stale. ``reserved`` is the
+    product cache after this suggestion's holds have been released.
+    """
+    product_ids = {item.product_id for item in items if item.product_id}
+    if not product_ids:
+        return {}
+    products = Product.objects.filter(pk__in=product_ids).annotate(
+        in_hands_quantity=Sum("inventory_locations__quantity")
+    )
+    return {
+        product.pk: {
+            "id": product.pk,
+            "minimum_order_quantity": product.minimum_order_quantity,
+            "in_hands_quantity": int(product.in_hands_quantity or 0),
+            "reserved_quantity": int(product.reserved_quantity or 0),
+        }
+        for product in products
+    }
+
+
+@transaction.atomic
+def refresh_restock_suggestion_items(restock_suggestion: RestockSuggestion):
+    """Rerun quantity calc for a pending suggestion after inventory changes.
+
+    Releases this suggestion's location-level holds first so the old
+    reservation does not mask a stock drop, then reapplies
+    ``_build_suggestion_quantity`` against current on-hand and re-reserves.
+    Other suggestions' holds stay in place and still reduce available stock.
+    """
+    from client.services.hattie_b import _build_suggestion_quantity
+    from inventory.services.reservation import (
+        release_for_restock_suggestion,
+        sync_restock_item_reservations,
+    )
+
+    if restock_suggestion.status not in [RestockSuggestionStatusChoices.PENDING]:
+        return
+
+    items = list(
+        RestockSuggestionItem.objects.select_for_update(of=("self",))
+        .select_related("product")
+        .filter(restock_suggestion_id=restock_suggestion.pk)
+        .order_by("ordering", "id")
+    )
+    if not items:
+        return items
+
+    release_for_restock_suggestion(
+        restock_suggestion, note="Released before restock refresh"
+    )
+
+    matched: list[RestockSuggestionItem] = []
+    for item in items:
+        if not item.product_id:
+            item.delete()
+            continue
+        matched.append(item)
+    items = matched
+    if not items:
+        return items
+
+    inventory = _inventory_map_for_items(items)
+
+    for item in items:
+        if item.reject_reason == RestockRejectReasonChoices.CLIENT_REJECTED:
+            continue
+        if (
+            not item.is_active
+            and item.reject_reason != RestockRejectReasonChoices.OUT_OF_STOCK
+        ):
+            continue
+
+        inventory_product = inventory.get(item.product_id) or {}
+        quantity_suggested, _quantity_reserved = _build_suggestion_quantity(
+            inventory_product,
+            int(item.quantity_sold or 0),
+        )
+
+        if quantity_suggested is None:
+            item.is_active = False
+            item.quantity_suggested = 0
+            item.quantity_accepted = 0
+            item.reject_reason = RestockRejectReasonChoices.OUT_OF_STOCK
+        else:
+            if item.reject_reason == RestockRejectReasonChoices.OUT_OF_STOCK:
+                item.is_active = True
+                item.reject_reason = ""
+            item.quantity_suggested = quantity_suggested
+            item.quantity_accepted = quantity_suggested
+        item.save()
+
+    sync_restock_item_reservations(items)
+    return items

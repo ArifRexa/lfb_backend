@@ -9,6 +9,7 @@ from client.models import (
     Order,
     OrderItem,
     RestockSuggestion,
+    RestockSuggestionItem,
     Shipment,
 )
 from project.models import Project
@@ -33,6 +34,7 @@ class CompanyFilterSet(BaseModelFilterSet):
 class OrderFilterSet(BaseModelFilterSet):
     is_confirmed = filters.BooleanFilter(method="filter_is_confirmed")
     status = filters.BaseCSVFilter(field_name="status", lookup_expr="in")
+    client = filters.BaseCSVFilter(field_name="client", lookup_expr="in")
 
     def filter_is_confirmed(self, queryset, name, value):
         if value:
@@ -78,17 +80,42 @@ class OrderItemFilterSet(BaseModelFilterSet):
 
 
 class ShipmentFilterSet(BaseModelFilterSet):
+    has_task = filters.BooleanFilter(field_name="task", exclude=True)
+    client = filters.BaseCSVFilter(field_name="client", lookup_expr="in")
+
     class Meta:
         model = Shipment
-        fields = ["tracking_number", "order", "client"]
+        fields = ["tracking_number", "order", "client", "task"]
 
 
 class RestockSuggestionFilterSet(BaseModelFilterSet):
     date = filters.DateFromToRangeFilter()
+    company = filters.NumberFilter("client__company_id")
+    client = filters.BaseCSVFilter(field_name="client", lookup_expr="in")
 
     class Meta:
         model = RestockSuggestion
-        fields = ["client", "client_id", "status", "date"]
+        fields = ["client", "client_id", "status", "date", "company"]
+
+
+class RestockSuggestionItemFilterSet(BaseModelFilterSet):
+    restock_suggestion = filters.NumberFilter()
+    product = filters.NumberFilter()
+    is_active = filters.BooleanFilter()
+    reject_reason = filters.CharFilter()
+    status = filters.CharFilter(field_name="restock_suggestion__status")
+    client = filters.NumberFilter(field_name="restock_suggestion__client")
+
+    class Meta:
+        model = RestockSuggestionItem
+        fields = [
+            "restock_suggestion",
+            "product",
+            "is_active",
+            "reject_reason",
+            "status",
+            "client",
+        ]
 
 
 class ClientProjectTimeTrackingReportFilterSet(BaseModelFilterSet):

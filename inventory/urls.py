@@ -4,6 +4,7 @@ from rest_framework.routers import DefaultRouter
 from inventory.views import (
     FinishedProductViewSet,
     InventoryLocationViewSet,
+    InventoryReservationViewSet,
     ProductViewSet,
     ShopifyInventoryWebhookView,
     StockMovementViewSet,
@@ -20,6 +21,7 @@ router.register(
 )
 router.register("locations", InventoryLocationViewSet, basename="location")
 router.register("stock-movements", StockMovementViewSet, basename="stock_movements")
+router.register("reservations", InventoryReservationViewSet, basename="reservation")
 
 urlpatterns = router.urls + [
     path(

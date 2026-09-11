@@ -1,101 +1,8 @@
-import asyncio
 import logging
-from celery import shared_task
-from django.utils import timezone
-from inventory.integration.shopify import (
-    ProductSetData,
-    simplify_product_set_data,
-    set_product_on_shopify,
-)
-from inventory.models import Product
 
+from celery import shared_task
 
 logger = logging.getLogger(__name__)
-
-
-@shared_task(serializer="pickle")
-def sync_with_shopify(store_code: str, product_data):
-    """
-    Accept pickled payloads from Celery and re-validate to ensure shape matches
-    ProductSetData before sending to Shopify.
-    """
-    _sync_with_shopify(store_code=store_code, product_data=product_data)
-
-
-def _sync_with_shopify(store_code: str, product_data):
-    """
-    Async implementation executed inside a fresh event loop so Celery doesn't drop the coroutine.
-    """
-    product_data = ProductSetData.model_validate(product_data)
-    result = set_product_on_shopify(store_code=store_code, product=product_data)
-    _complete_shopify_integration_on_product_set(store_code=store_code, data=result)
-
-
-def _complete_shopify_integration_on_product_set(store_code, data):
-    """
-        example data = {'productOperation': {'product': {'id': 'gid://shopify/Product/10192831512898',
-           'lfb_product_id': {'value': '1'},
-           'variants': {'edges': [{'node': {'id': 'gid://shopify/ProductVariant/51749435343170',
-               'lfb_variant_id': {'value': '11'},
-               'inventoryItem': {'id': 'gid://shopify/InventoryItem/53814606299458',
-               'inventoryLevels': {'edges': [{'node': {'location': {'id': 'gid://shopify/Location/111206629698',
-                   'name': 'Shop location'},
-                   'quantities': [{'quantity': 50}]}}]}}}}]}}}}
-
-        example simplified_data = {
-        "product_id": "gid://shopify/Product/10192831512898",
-        "lfb_product_id": "1",
-        "variants": [
-            {
-                "variant_id": "gid://shopify/ProductVariant/51749435343170",
-                "lfb_variant_id": "11",
-                "item_id": "gid://shopify/InventoryItem/53814606299458",
-                "locations": [
-                    {
-                        "location_id": "gid://shopify/Location/111206629698",
-                        "location_name": "Shop location",
-                        "quantity": 50,
-                    }
-                ],
-            }
-        ],
-    }
-    """
-    simplified_data = simplify_product_set_data(data)
-    if not simplified_data:
-        logger.warning("Shopify sync returned no data to persist for %s", store_code)
-        return
-
-    now = timezone.now().isoformat()
-    if lfb_product_id := simplified_data.get("lfb_product_id"):
-        product = Product.objects.get(id=lfb_product_id)
-        product.shopify_integration = {
-            "id": simplified_data.get("product_id"),
-            "last_sync_at": now,
-        }
-        product.save(update_fields=["shopify_integration"])
-
-        for variant_data in simplified_data.get("variants", []):
-            lfb_variant_id = variant_data.get("lfb_variant_id")
-            if not lfb_variant_id:
-                logger.warning("Skipping variant update with missing lfb_variant_id")
-                continue
-
-            try:
-                variant = Product.objects.get(id=lfb_variant_id)
-            except Product.DoesNotExist:
-                logger.warning(
-                    "Skipping Shopify variant sync; LFB variant %s not found",
-                    lfb_variant_id,
-                )
-                continue
-
-            variant.shopify_integration = {
-                "id": variant_data.get("variant_id"),
-                "inventory_item_id": variant_data.get("item_id"),
-                "last_sync_at": now,
-            }
-            variant.save(update_fields=["shopify_integration"])
 
 
 """
@@ -150,8 +57,8 @@ def generate_store_reorder_email_task(client_user_id: int):
 
     Called on-demand or via scheduled job for Hattie B's stores.
     """
-    from user.models import User
     from inventory.services.reorder import ReorderService
+    from user.models import User
 
     try:
         client_user = User.objects.get(pk=client_user_id)

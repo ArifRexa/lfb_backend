@@ -4,7 +4,11 @@ from django.utils import timezone
 
 from client.models import Order as COrder
 from client.models import OrderItem as COItem
-from client.schemas import CustomItemSchema, EndCustomerAddressSchema
+from client.schemas import (
+    COAdditionalInfoSchema,
+    CustomItemSchema,
+    EndCustomerAddressSchema,
+)
 from inventory.models import FinishedProduct
 from project.constants import ProjectStatusChoices, TaskStatusChoices
 from project.models import Project, Task
@@ -45,7 +49,7 @@ def _end_customer_address_from_shopify(order: dict) -> EndCustomerAddressSchema 
 
     return EndCustomerAddressSchema(
         name=shipping_address.get("name") or "",
-        phone=shipping_address.get("phone") or "",
+        phone=shipping_address.get("phone") or order.get("phone") or "",
         email=order.get("email") or "",
         address_line1=shipping_address.get("address1") or "",
         address_line2=shipping_address.get("address2") or "",
@@ -74,6 +78,7 @@ def create_co_from_shopify_order(
     shopify_store_code: str,
     order: dict,
 ):
+    shopify_order_number = order.get("order_number", "") or ""
     client = ClientUser.objects.filter(
         is_active=True,
         shopify_store_code=_get_shopify_store_code(shopify_store_code),
@@ -101,6 +106,9 @@ def create_co_from_shopify_order(
         shopify_order_id=order.get("id"),
         end_customer_address=_end_customer_address_from_shopify(order),
         task=task,
+        additional_info=COAdditionalInfoSchema(
+            shopify_order_number=shopify_order_number,
+        ),
     )
     for item in line_items:
         product = products_by_sku.get(item.get("sku"))
@@ -131,9 +139,18 @@ def create_co_from_shopify_order(
     co.save()
     if not co.code:
         co.refresh_from_db(fields=["code"])
+
+    shipping_address = order.get("shipping_address", {})
+    shipping_address_name = f"{shipping_address.get('first_name', '')} {shipping_address.get('last_name', '')}".strip()
+
     Task.objects.filter(pk=task.pk).update(
         customer_order=co,
-        name=f"Shopify CO Fulfillment: {co.code}",
+        name=f"Shopify: #{shopify_order_number} - {shipping_address_name} - {co.code}",
+        description=f"Shopify Order Number: {shopify_order_number}",
     )
-    COItem.objects.bulk_create(co_items)
+    co_items = COItem.objects.bulk_create(co_items)
+    if co_items:
+        from inventory.services.reservation import sync_co_item_reservations
+
+        sync_co_item_reservations(co, co_items)
     return co

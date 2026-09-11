@@ -71,8 +71,8 @@ class UserSerializer(ExtendableModelSerializer):
 
     @property
     def representor_serializers(self):
-        if getattr(self.context.get("view"), "action", None) != "me":
-            return {}
+        # if getattr(self.context.get("view"), "action", None) != "me":
+        #     return {}
 
         from client.serializers import ClientShopRoleSerializer, CompanySerializer
 
@@ -211,6 +211,7 @@ class ClientUserListSerializer(BaseModelSerializer):
             "company",
             "company_name",
             "role",
+            "is_active",
             "is_shopify_inventory",
             "shopify_store_code",
             "tax_value",
@@ -220,6 +221,7 @@ class ClientUserListSerializer(BaseModelSerializer):
             "revenue_type",
             "client_profile",
         ]
+        ignore_always_exclude_fields = ["is_active"]
 
 
 class AddressSerializer(BaseModelSerializer):

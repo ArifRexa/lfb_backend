@@ -75,6 +75,7 @@ def create_pending_shipment_for_customer_order(order: Order) -> Shipment:
             packages=[pkg for packages in received_packages for pkg in packages],
             total_weight=total_weight,
             end_customer_address=order.end_customer_address,
+            custom_items=order.custom_items,
         )
         for item in shipment_items:
             item.shipment = shipment

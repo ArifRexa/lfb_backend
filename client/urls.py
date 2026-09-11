@@ -13,7 +13,10 @@ from client.views import (
     ShippingReportViewSet,
     ShipStationTrackingWebhookView,
 )
-from client.views.restock_suggestion import RestockSuggestionViewSet
+from client.views.restock_suggestion import (
+    RestockSuggestionItemViewSet,
+    RestockSuggestionViewSet,
+)
 from client.views.sales_report import (
     ClientAdditionalStoreInfoViewSet,
     SalesReportViewSet,
@@ -39,6 +42,11 @@ router.register(
     r"restock-suggestions",
     RestockSuggestionViewSet,
     basename="restock-suggestion",
+)
+router.register(
+    r"restock-suggestion-items",
+    RestockSuggestionItemViewSet,
+    basename="restock-suggestion-item",
 )
 router.register(
     r"additional-store-info",

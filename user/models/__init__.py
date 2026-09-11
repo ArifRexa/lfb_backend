@@ -284,6 +284,8 @@ class Address(ModelMixin):
     is_default_billing_address = models.BooleanField(default=False)
     is_default_shipping_address = models.BooleanField(default=False)
 
+    shipstation_address_id = models.CharField(max_length=255, blank=True, default="")
+
     class Meta:
         constraints = [
             models.UniqueConstraint(

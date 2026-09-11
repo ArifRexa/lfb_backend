@@ -78,6 +78,14 @@ def notify_on_project_update(sender, instance: Project, created, **kwargs):
         """
         if created, send a notification to the business owner and client.
         """
+        creator = instance.created_by
+
+        if not creator or getattr(creator, "role", None) not in {
+            UserRoleChoices.CLIENT,
+            UserRoleChoices.COMPANY_ADMIN,
+            UserRoleChoices.COMPANY_MANAGER,
+        }:
+            return
         messages = {
             UserRoleChoices.OWNER: (
                 Template("New Project Request"),
@@ -97,7 +105,7 @@ def notify_on_project_update(sender, instance: Project, created, **kwargs):
             ),
             notification_type=NotificationTypeChoices.PROJECT_CREATED,
             content_object=instance,
-            recipients=User.objects.filter(role=UserRoleChoices.OWNER),
+            recipients=User.objects.filter(role__in=[UserRoleChoices.OWNER, UserRoleChoices.PROJECT_MANAGER]),
         )
         Notification.add_notification(
             title=messages[UserRoleChoices.CLIENT][0].render(

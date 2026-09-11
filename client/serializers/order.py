@@ -7,6 +7,7 @@ from rest_framework import serializers
 from app.utils.serializers import BaseModelSerializer
 from client.models import Order, OrderItem
 from inventory.serializers import MiniProductSerializer
+from inventory.services.reservation import sync_co_item_reservations
 from project.models import Task
 from user.serializers import UserBasicInfoSerializer
 
@@ -40,6 +41,8 @@ class ListOrderSerializer(BaseModelSerializer):
             "order_date",
             "created_at",
             "updated_at",
+            "in_delivery_at",
+            "delivered_at",
         ]
 
 
@@ -60,7 +63,7 @@ class OrderItemSerializer(BaseModelSerializer):
         minimum = product.minimum_order_quantity
         if minimum and quantity < minimum:
             return (
-                f"Minimum order for {product.name} is {minimum} units. "
+                f"Minimum order for {product.name} is {minimum} unit(s). "
                 f"Adjust quantity to {minimum} or more."
             )
         return None
@@ -195,6 +198,11 @@ class OrderSerializer(BaseModelSerializer):
             ],
         )
         OrderItem.objects.filter(id__in=existing_items.keys()).delete()
+        # Prefetch from with_items() stays stale after delete/create; sync the
+        # live item set and drop the cache so later reads hit the DB.
+        if getattr(instance, "_prefetched_objects_cache", None):
+            instance._prefetched_objects_cache.pop("items", None)
+        sync_co_item_reservations(instance, to_update_items + to_create_items)
 
     @transaction.atomic
     def create(self, validated_data):

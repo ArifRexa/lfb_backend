@@ -27,7 +27,13 @@ from rest_framework.exceptions import ValidationError
 
 from app.utils.fields import SchemaField
 from app.utils.mixins.models import ModelManager, ModelMixin, ModelQuerySet
-from inventory.constants import MovementTypeChoices, SourceChoices, VariantTypeChoices
+from inventory.constants import (
+    MovementTypeChoices,
+    ReservationKindChoices,
+    ReservationStatusChoices,
+    SourceChoices,
+    VariantTypeChoices,
+)
 from inventory.integration.shopify import (
     SHOPIFY_INVENTORY_WEBHOOK_URL,
     ShopifyWebhookTopics,
@@ -39,8 +45,10 @@ from inventory.integration.shopify import (
 )
 from inventory.schemas import (
     DynamicQtyPriceSchema,
+    InventoryLocationShopifyIntegrationSchema,
     ProductAdditionalInfo,
     ProductCaseInfoSchema,
+    ProductShopifyIntegrationSchema,
 )
 from notification.constants import NotificationTypeChoices
 from notification.models import Notification
@@ -114,7 +122,7 @@ class ProductModelQuerySet(ModelQuerySet):
                 default=Value(0),
                 output_field=IntegerField(),
             ),
-            total_quantity=F("quantity"),
+            aggregated_total_quantity=F("quantity"),
         )
 
     def with_parent_list_annotations(self):
@@ -149,7 +157,7 @@ class ProductModelQuerySet(ModelQuerySet):
             .values("total")[:1]
         )
         return self.annotate(
-            total_quantity=qty_variants + qty_sub_variants,
+            aggregated_total_quantity=qty_variants + qty_sub_variants,
             total_reserved_quantity=(
                 F("reserved_quantity")
                 + Coalesce(
@@ -257,6 +265,15 @@ class InventoryLocationManager(ModelManager):
                 )
             except Exception as e:
                 logging.error("Error syncing shopify")
+        product_ids = {
+            int(obj.product_id)
+            for obj in created_items
+            if getattr(obj, "product_id", None)
+        }
+        if product_ids:
+            from inventory.services.reservation import recompute_product_reserved
+
+            recompute_product_reserved(product_ids)
         return created_items
 
     def bulk_update(
@@ -268,7 +285,17 @@ class InventoryLocationManager(ModelManager):
         *args,
         **kwargs,
     ) -> int:
-        return super().bulk_update(objs, fields, *args, **kwargs)
+        field_set = set(fields)
+        updated = super().bulk_update(objs, fields, *args, **kwargs)
+        if "quantity" in field_set:
+            product_ids = {
+                int(obj.product_id) for obj in objs if getattr(obj, "product_id", None)
+            }
+            if product_ids:
+                from inventory.services.reservation import recompute_product_reserved
+
+                recompute_product_reserved(product_ids)
+        return updated
 
     def bulk_delete(
         self,
@@ -276,8 +303,16 @@ class InventoryLocationManager(ModelManager):
         shopify_store_code: str = "",
         update_shopify=True,
     ):
+        objs = list(objs)
+        product_ids = {
+            int(obj.product_id) for obj in objs if getattr(obj, "product_id", None)
+        }
         for obj in objs:
             obj.delete()
+        if product_ids:
+            from inventory.services.reservation import recompute_product_reserved
+
+            recompute_product_reserved(product_ids)
 
 
 class FinishedProductManager(ModelManager):
@@ -305,7 +340,7 @@ class Product(ModelMixin):
 
     company = models.ForeignKey(
         "client.Company",
-        on_delete=models.CASCADE,
+        on_delete=models.SET_NULL,
         related_name="products",
         blank=True,
         null=True,
@@ -313,7 +348,7 @@ class Product(ModelMixin):
     )
     client = models.ForeignKey(
         ClientUser,
-        on_delete=models.CASCADE,
+        on_delete=models.SET_NULL,
         related_name="products",
         blank=True,
         null=True,
@@ -371,10 +406,8 @@ class Product(ModelMixin):
         help_text="Selling price per unit of the product",
     )
     category = models.CharField(max_length=512, default="", blank=True, db_index=True)
-    shopify_integration = models.JSONField(
-        blank=True,
-        default=dict,
-        help_text="Schema: {id, last_sync_at, inventory_item_id}",
+    shopify_integration = SchemaField(
+        schema=ProductShopifyIntegrationSchema, null=True, blank=True
     )
     brand = models.CharField(
         max_length=255,
@@ -429,6 +462,19 @@ class Product(ModelMixin):
         editable=False,
         help_text="Quantity reserved by pending restock suggestions",
     )
+    total_quantity = models.PositiveIntegerField(
+        default=0,
+        editable=False,
+        help_text=(
+            "On-hand units across this product's inventory locations. "
+            "Maintained by inventory.services.reservation."
+        ),
+    )
+    available_quantity = models.GeneratedField(
+        expression=F("total_quantity") - F("reserved_quantity"),
+        output_field=models.IntegerField(),
+        db_persist=True,
+    )
 
     case_info = SchemaField(
         schema=ProductCaseInfoSchema,
@@ -446,9 +492,6 @@ class Product(ModelMixin):
     )
 
     objects: ProductModelManager = ProductModelManager()
-
-    class Meta:
-        ordering = ["order", "name"]
 
     def clean_client(self, value: ClientUser | None):
         if value and not self.company:
@@ -582,9 +625,9 @@ class Product(ModelMixin):
         self._quantity_cache = int(value)
         self.__dict__["quantity"] = self._quantity_cache
 
-    @property
-    def available_quantity(self) -> int:
-        return self.quantity - self.reserved_quantity
+    # @property
+    # def available_quantity(self) -> int:
+    #     return self.quantity - self.reserved_quantity
 
     def _create_low_stock_task_and_notification(self, managers):
         from project.models import Task
@@ -775,6 +818,25 @@ class InventoryLocation(ModelMixin):
         Product, on_delete=models.CASCADE, related_name="inventory_locations"
     )
     quantity = models.PositiveIntegerField()
+    quantity_reserved = models.PositiveIntegerField(
+        default=0,
+        help_text=(
+            "Derived: sum of active `reserved` InventoryReservation rows for this "
+            "location. Maintained by inventory.services.reservation."
+        ),
+    )
+    quantity_incoming = models.PositiveIntegerField(
+        default=0,
+        help_text=(
+            "Derived: sum of active `incoming` InventoryReservation rows (open PO "
+            "quantity expected at this location)."
+        ),
+    )
+    quantity_available = models.GeneratedField(
+        expression=models.F("quantity") - models.F("quantity_reserved"),
+        output_field=models.PositiveIntegerField(),
+        db_persist=True,
+    )
     location = models.ForeignKey(
         Location, on_delete=models.CASCADE, related_name="inventory_locations"
     )
@@ -792,56 +854,54 @@ class InventoryLocation(ModelMixin):
     #     blank=True,
     #     help_text="Shopify location name where this inventory is stored",
     # )
-    shopify_integration = models.JSONField(
-        blank=True,
-        null=True,
-        help_text="Schema: [{id, store_code, last_sync_at, location_name, quantity}]",
+    shopify_integration = SchemaField(
+        schema=InventoryLocationShopifyIntegrationSchema, null=True, blank=True
     )
-
     objects = InventoryLocationManager()
 
     def get_shopify_quantity_change_models(
         self, shopify_store_code: str = ""
     ) -> list[dict] | None:
-        if not self.product.client or (
-            self.product.client and not self.product.client.is_shopify_inventory
-        ):
-            # no shopify integration for this product's client
-            return
-        store_code = shopify_store_code or self.product.client.shopify_store_code
-        product_shopify_integration = (
-            self.product.shopify_integration if self.product.shopify_integration else {}
-        )
-        inventory_item_id = (
-            product_shopify_integration.get("inventory_item_id")
-            if isinstance(product_shopify_integration, dict)
-            else None
-        )
-        if not inventory_item_id and store_code:
-            inventory_item_id = (
-                product_shopify_integration.get(store_code, {}).get("inventory_item_id")
-                if isinstance(product_shopify_integration, dict)
-                else None
-            )
-        if not inventory_item_id:
-            # meaning, product is being created (probably)
-            return [
-                {
-                    "quantity": item.get("quantity"),
-                    "locationId": item.get("id"),
-                    # "compareQuantity": item.get("prev_quantity", 0),
-                }
-                for item in self.shopify_integration or []
-            ]
-        return [
-            {
-                "inventoryItemId": inventory_item_id,
-                "quantity": item.get("quantity"),
-                "locationId": item.get("id"),
-                # "compareQuantity": item.get("prev_quantity", 0),
-            }
-            for item in self.shopify_integration or []
-        ]
+        # if not self.product.client or (
+        #     self.product.client and not self.product.client.is_shopify_inventory
+        # ):
+        #     # no shopify integration for this product's client
+        #     return
+        # store_code = shopify_store_code or self.product.client.shopify_store_code
+        # product_shopify_integration = (
+        #     self.product.shopify_integration if self.product.shopify_integration else {}
+        # )
+        # inventory_item_id = (
+        #     product_shopify_integration.get("inventory_item_id")
+        #     if isinstance(product_shopify_integration, dict)
+        #     else None
+        # )
+        # if not inventory_item_id and store_code:
+        #     inventory_item_id = (
+        #         product_shopify_integration.get(store_code, {}).get("inventory_item_id")
+        #         if isinstance(product_shopify_integration, dict)
+        #         else None
+        #     )
+        # if not inventory_item_id:
+        #     # meaning, product is being created (probably)
+        #     return [
+        #         {
+        #             "quantity": item.get("quantity"),
+        #             "locationId": item.get("id"),
+        #             # "compareQuantity": item.get("prev_quantity", 0),
+        #         }
+        #         for item in self.shopify_integration or []
+        #     ]
+        # return [
+        #     {
+        #         "inventoryItemId": inventory_item_id,
+        #         "quantity": item.get("quantity"),
+        #         "locationId": item.get("id"),
+        #         # "compareQuantity": item.get("prev_quantity", 0),
+        #     }
+        #     for item in self.shopify_integration or []
+        # ]
+        return {}
 
     class Meta:
         unique_together = ("product", "location", "client")
@@ -863,6 +923,179 @@ class InventoryLocation(ModelMixin):
         #     update_shopify=is_shopify_inventory and bool(store_code),
         # )[0]
         super().save(*args, **kwargs)
+        if self.product_id:
+            from inventory.services.reservation import recompute_product_reserved
+
+            recompute_product_reserved([self.product_id])
+
+    def delete(self, *args, **kwargs):
+        product_id = self.product_id
+        result = super().delete(*args, **kwargs)
+        if product_id:
+            from inventory.services.reservation import recompute_product_reserved
+
+            recompute_product_reserved([product_id])
+        return result
+
+
+class InventoryReservationQuerySet(ModelQuerySet):
+    def active(self):
+        return self.filter(status=ReservationStatusChoices.ACTIVE)
+
+    def reserved(self):
+        return self.filter(kind=ReservationKindChoices.RESERVED)
+
+    def incoming(self):
+        return self.filter(kind=ReservationKindChoices.INCOMING)
+
+
+class InventoryReservationManager(ModelManager):
+    queryset_class = InventoryReservationQuerySet
+
+    def active(self):
+        return self.get_queryset().active()
+
+    def reserved(self):
+        return self.get_queryset().reserved()
+
+    def incoming(self):
+        return self.get_queryset().incoming()
+
+
+class InventoryReservation(ModelMixin):
+    """Ledger row pinning a soft hold or an expected inbound quantity to a location.
+
+    - ``kind=reserved``: outgoing hold from a restock suggestion line or a customer
+      order item. Sums into ``InventoryLocation.quantity_reserved``.
+    - ``kind=incoming``: open purchase-order quantity expected to land at the
+      location. Sums into ``InventoryLocation.quantity_incoming``.
+
+    Exactly one source FK is set per row. One row exists per
+    (source, product, inventory_location); quantity is adjusted in place.
+    Only ``status=active`` rows count toward the location counters. Never write
+    the counters directly; go through ``inventory.services.reservation``.
+    """
+
+    inventory_location = models.ForeignKey(
+        InventoryLocation,
+        on_delete=models.CASCADE,
+        related_name="reservations",
+    )
+    product = models.ForeignKey(
+        Product,
+        on_delete=models.CASCADE,
+        related_name="reservations",
+        help_text="Denormalized from inventory_location.product for aggregation",
+    )
+    kind = models.CharField(
+        max_length=16,
+        choices=ReservationKindChoices.choices,
+        default=ReservationKindChoices.RESERVED,
+    )
+    quantity = models.PositiveIntegerField()
+    status = models.CharField(
+        max_length=16,
+        choices=ReservationStatusChoices.choices,
+        default=ReservationStatusChoices.ACTIVE,
+    )
+    released_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="When the row left the active state (released or fulfilled)",
+    )
+    note = models.CharField(max_length=512, blank=True, default="")
+
+    restock_suggestion_item = models.ForeignKey(
+        "client.RestockSuggestionItem",
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="inventory_reservations",
+    )
+    customer_order_item = models.ForeignKey(
+        "client.OrderItem",
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="inventory_reservations",
+    )
+    purchase_order_item = models.ForeignKey(
+        "purchase_order.OrderItem",
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="inventory_reservations",
+    )
+
+    objects = InventoryReservationManager()
+
+    SOURCE_FIELDS = (
+        "restock_suggestion_item",
+        "customer_order_item",
+        "purchase_order_item",
+    )
+
+    class Meta:
+        ordering = ["-id"]
+        constraints = [
+            models.CheckConstraint(
+                condition=(
+                    Q(
+                        restock_suggestion_item__isnull=False,
+                        customer_order_item__isnull=True,
+                        purchase_order_item__isnull=True,
+                    )
+                    | Q(
+                        restock_suggestion_item__isnull=True,
+                        customer_order_item__isnull=False,
+                        purchase_order_item__isnull=True,
+                    )
+                    | Q(
+                        restock_suggestion_item__isnull=True,
+                        customer_order_item__isnull=True,
+                        purchase_order_item__isnull=False,
+                    )
+                ),
+                name="inventoryreservation_exactly_one_source",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    Q(
+                        kind=ReservationKindChoices.INCOMING,
+                        purchase_order_item__isnull=False,
+                    )
+                    | Q(
+                        kind=ReservationKindChoices.RESERVED,
+                        purchase_order_item__isnull=True,
+                    )
+                ),
+                name="inventoryreservation_kind_matches_source",
+            ),
+        ]
+        indexes = [
+            models.Index(
+                fields=["inventory_location", "status"],
+                name="invres_location_status_idx",
+            ),
+            models.Index(fields=["kind", "status"], name="invres_kind_status_idx"),
+            models.Index(
+                fields=["product", "kind", "status"],
+                name="invres_product_kind_status_idx",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return (
+            f"{self.kind}:{self.quantity} of product {self.product_id} "
+            f"@ inventory_location {self.inventory_location_id} ({self.status})"
+        )
+
+    @property
+    def source(self):
+        for field in self.SOURCE_FIELDS:
+            if getattr(self, f"{field}_id", None):
+                return getattr(self, field)
+        return None
 
 
 class StockMovement(ModelMixin):

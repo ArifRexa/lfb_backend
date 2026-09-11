@@ -34,22 +34,11 @@ from purchase_order.services.invoice_matching import InvoiceMatchingService
 
 class OrderViewSet(BaseModelViewSet, ExportMixin):
     queryset = (
-        Order.objects.select_related(
+        Order.objects.with_items()
+        .select_related(
             "vendor",
         )
         .prefetch_related(
-            Prefetch(
-                "items",
-                OrderItem.objects.select_related(
-                    "client_order_item",
-                    "client_order_item__order",
-                    "client_order_item__order__project",
-                    "client_order_item__order__project__client",
-                    "product",
-                    "product__parent",
-                    "client",
-                ),
-            ),
             Prefetch(
                 "vendor_services",
                 queryset=OrderVendorService.objects.filter(
@@ -171,14 +160,14 @@ class OrderViewSet(BaseModelViewSet, ExportMixin):
             .annotate(
                 grand_total=F("items_total") + F("vendor_services_total"),
             )
-            .annotate(
-                name=Concat(
-                    Cast(F("vendor__code"), output_field=CharField()),
-                    Value(".USR-", output_field=CharField()),
-                    Cast(F("sale_order__client__id"), output_field=CharField()),
-                    output_field=CharField(),
-                )
-            )
+            # .annotate(
+            #     name=Concat(
+            #         Cast(F("vendor__code"), output_field=CharField()),
+            #         Value(".USR-", output_field=CharField()),
+            #         Cast(F("sale_order__client__id"), output_field=CharField()),
+            #         output_field=CharField(),
+            #     )
+            # )
         )
 
         return ExportMixin.export_xlsx(

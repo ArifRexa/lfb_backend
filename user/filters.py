@@ -70,17 +70,29 @@ class UserFilterSet(BaseModelFilterSet):
 
 
 class AddressFilterSet(BaseModelFilterSet):
-    user = filters.CharFilter(method="filter_user")
+    client = filters.BaseCSVFilter(method="filter_user")
 
     def filter_user(self, queryset, name, value):
-        if value is None:
-            return queryset
-        value = value.strip()
         if not value:
             return queryset
-        if value.lower() in {"null", "none"}:
-            return queryset.filter(user__isnull=True)
-        return queryset.filter(user=value)
+        if not isinstance(value, (list, tuple)):
+            value = [value]
+
+        tokens = [str(v).strip() for v in value if str(v).strip()]
+        if not tokens:
+            return queryset
+
+        include_null = any(t.lower() in {"null", "none"} for t in tokens)
+        user_ids = [t for t in tokens if t.lower() not in {"null", "none"}]
+
+        q = Q()
+        if user_ids:
+            q |= Q(user__in=user_ids)
+        if include_null:
+            q |= Q(user__isnull=True)
+        if not q:
+            return queryset
+        return queryset.filter(q)
 
     class Meta:
         model = Address

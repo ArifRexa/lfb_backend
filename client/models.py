@@ -7,8 +7,8 @@ from typing import Any
 from django.contrib.contenttypes.fields import GenericRelation
 from django.contrib.postgres.fields import ArrayField
 from django.db import models, transaction
-from django.db.models import F
-from django.db.models.functions import Cast, Concat
+from django.db.models import F, IntegerField, OuterRef, Prefetch, Subquery, Sum, Value
+from django.db.models.functions import Cast, Coalesce, Concat, NullIf
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 from simple_history.models import HistoricalRecords
@@ -18,15 +18,21 @@ from app.utils.mixins.models import ModelManager, ModelMixin, ModelQuerySet
 from client.constants import (
     RESTOCK_LINK_MAX_AGE_SECONDS,
     OrderStatusChoices,
+    RestockRejectReasonChoices,
     RestockSuggestionStatusChoices,
     ShipmentStatusChoices,
 )
 from client.schemas import (
+    COAdditionalInfoSchema,
     CustomItemListSchema,
     EndCustomerAddressSchema,
-    RestockSuggestionItemList,
 )
-from inventory.models import Product
+from inventory.constants import (
+    ReservationKindChoices,
+    ReservationStatusChoices,
+    shirt_size_order_case,
+)
+from inventory.models import InventoryReservation, Product
 from learning.models import NameModelMixin
 from project.constants import TaskStatusChoices
 from user.models import Address, User, UserRoleChoices
@@ -37,12 +43,52 @@ USER_MODEL = "user.User"
 logger = logging.getLogger(__name__)
 
 
+class OrderQuerySet(ModelQuerySet):
+    def with_items(self):
+        return self.prefetch_related(
+            Prefetch(
+                "items",
+                queryset=OrderItem.objects.select_related("product")
+                .alias(
+                    product_category=Coalesce(
+                        NullIf("product__category", Value("")),
+                        NullIf("product__parent__category", Value("")),
+                        NullIf("product__parent__parent__category", Value("")),
+                        Value(""),
+                    ),
+                    size_rank=shirt_size_order_case("product__parent__name"),
+                )
+                .order_by("product_category", "size_rank"),
+            ),
+        )
+
+
+class OrderManager(ModelManager):
+    def get_queryset(self):
+        return OrderQuerySet(self.model)
+
+    def with_items(self):
+        return self.get_queryset().with_items()
+
+
 class Company(NameModelMixin):
     logo = models.ImageField(upload_to="company/logos/", blank=True, null=True)
     phones = ArrayField(models.CharField(max_length=15), blank=True, null=True)
     address = models.TextField(blank=True, default="")
     website = models.URLField(blank=True, null=True)
     email = models.EmailField(unique=True, blank=True, null=True)
+    shipstation_store_id = models.CharField(
+        max_length=255,
+        blank=True,
+        default="",
+        help_text="ShipStation store ID. Without 'se-' prefix.",
+    )
+    shopify_store_code = models.CharField(
+        max_length=255,
+        blank=True,
+        default="",
+        help_text="Shopify store code. Example: 'lfb-scout', for lfb-scout.myshopify.com",
+    )
 
 
 class ClientProfile(ModelMixin):
@@ -676,6 +722,14 @@ class Order(ModelMixin):
     is_restock_order = models.BooleanField(
         default=False, help_text="Whether this order is a restock suggestion order"
     )
+    additional_info = SchemaField(
+        schema=COAdditionalInfoSchema,
+        blank=True,
+        null=True,
+        help_text="Additional information about the order",
+    )
+
+    objects = OrderManager()
 
     def clean_status(self, value):
         if self.status != self._old_status and not getattr(self, f"{value}_at", None):
@@ -691,7 +745,19 @@ class Order(ModelMixin):
 
     @property
     def subtotal(self) -> Decimal:
-        return sum((item.amount for item in self.items.all()), start=Decimal("0"))
+        catalog_total = sum(
+            (item.amount or Decimal("0") for item in self.items.all()),
+            start=Decimal("0"),
+        )
+        custom_total = sum(
+            (
+                Decimal(str(item["unit_price"])) * (item.get("quantity") or 0)
+                for item in (self.custom_items or [])
+                if item.get("unit_price") is not None
+            ),
+            start=Decimal("0"),
+        )
+        return catalog_total + custom_total
 
     def can_activate(self):
         """
@@ -784,6 +850,13 @@ class OrderItem(ModelMixin):
     paid_at = models.DateTimeField(null=True, blank=True, editable=False)
     cancelled_at = models.DateTimeField(null=True, blank=True, editable=False)
 
+    amount = models.GeneratedField(
+        expression=F("unit_price") * F("quantity"),
+        output_field=models.DecimalField(max_digits=16, decimal_places=3),
+        db_persist=True,
+        help_text="Amount of the order item sales",
+    )
+
     # class Meta:
     #     constraints = [
     #         constraints.UniqueConstraint(
@@ -791,12 +864,6 @@ class OrderItem(ModelMixin):
     #             name="unique_color_variant_for_customer_order_item",
     #         )
     #     ]
-
-    @property
-    def amount(self) -> Decimal:
-        if self.unit_price is None:
-            return Decimal("0")
-        return self.unit_price * self.quantity
 
     def clean_status(self, value):
         if self.status != self._old_status and not getattr(self, f"{value}_at", None):
@@ -815,7 +882,7 @@ class Shipment(ModelMixin):
     task = models.ForeignKey(
         "project.Task",
         on_delete=models.SET_NULL,
-        related_name="+",
+        related_name="shipments",
         null=True,
         blank=True,
         help_text="Task this shipment is associated with. sets the shipment field for task",
@@ -895,6 +962,7 @@ class Shipment(ModelMixin):
     out_for_delivery_at = models.DateTimeField(null=True, blank=True, editable=False)
     delivered_at = models.DateTimeField(null=True, blank=True, editable=False)
     returned_at = models.DateTimeField(null=True, blank=True, editable=False)
+    canceled_at = models.DateTimeField(null=True, blank=True, editable=False)
 
     ship_via = models.CharField(
         max_length=255,
@@ -937,21 +1005,39 @@ class Shipment(ModelMixin):
         max_digits=16,
         decimal_places=3,
         default=Decimal(0),
+        help_text="Subtotal of the shipment products",
+        db_comment="Subtotal of the shipment products",
     )
     tax_amount = models.DecimalField(
         max_digits=16,
         decimal_places=3,
         default=Decimal(0),
-    )
-    amount = models.GeneratedField(
-        expression=F("subtotal") + F("tax_amount"),
-        output_field=models.DecimalField(max_digits=16, decimal_places=3),
-        db_persist=True,
+        null=True,
+        blank=True,
+        help_text="Tax amount of the shipment",
+        db_comment="Tax amount of the shipment",
     )
     shipping_amount = models.DecimalField(
         max_digits=16,
         decimal_places=3,
+        null=True,
+        blank=True,
         default=Decimal(0),
+        help_text="Shipping amount of the shipment",
+        db_comment="Shipping amount of the shipment",
+    )
+
+    amount = models.GeneratedField(
+        expression=F("subtotal") + F("tax_amount") + F("shipping_amount"),
+        output_field=models.DecimalField(max_digits=16, decimal_places=3),
+        db_persist=True,
+    )
+    amount_paid = models.DecimalField(
+        max_digits=16,
+        decimal_places=3,
+        default=Decimal(0),
+        help_text="Amount paid for the shipment",
+        db_comment="Amount paid for the shipment",
     )
 
     code = models.GeneratedField(
@@ -965,8 +1051,9 @@ class Shipment(ModelMixin):
         output_field=models.CharField(max_length=24),
         db_persist=True,
     )
-
+    tracking_url = models.URLField(null=True, blank=True)
     due_date = models.DateField(null=True, blank=True)
+    estimated_delivery_date = models.DateField(null=True, blank=True)
 
     shipstation_data = models.JSONField(
         default=dict,
@@ -995,13 +1082,39 @@ class Shipment(ModelMixin):
         null=True,
         help_text="End customer address for the shipment. Precedence over ship_to_address.",
     )
+    custom_items = SchemaField(
+        schema=CustomItemListSchema,
+        default=list,
+        blank=True,
+        help_text="Custom items added to the shipment",
+    )
 
     def clean_client(self, value):
         if self.order:
             return self.order.client
         return value
 
+    def calculate_subtotal(self) -> Decimal:
+        items_total = (
+            sum(
+                (item.amount or Decimal("0") for item in self.items.all()),
+                start=Decimal("0"),
+            )
+            if self.pk
+            else Decimal("0")
+        )
+        custom_total = sum(
+            (
+                Decimal(str(item["unit_price"])) * (item.get("quantity") or 0)
+                for item in (self.custom_items or [])
+                if item.get("unit_price") is not None
+            ),
+            start=Decimal("0"),
+        )
+        return items_total + custom_total
+
     def save(self, *args, **kwargs):
+        self.subtotal = self.calculate_subtotal()
         status_changed = self.pk and self.status != self._old_status
 
         super().save(*args, **kwargs)
@@ -1048,14 +1161,24 @@ class ShipmentItem(ModelMixin):
 
 
 class RestockSuggestionQuerySet(ModelQuerySet):
-    def explode_items(self):
-        from app.utils.db.functions import explode_jsonb_array
-
-        return explode_jsonb_array(self, field_name="items", alias="item")
+    def with_items(self):
+        """Prefetch ordered items with product and derived quantity_reserved."""
+        return self.prefetch_related(
+            Prefetch(
+                "items",
+                queryset=RestockSuggestionItem.objects.with_quantity_reserved()
+                .select_related("product")
+                .alias(size_rank=shirt_size_order_case("product__parent__name"))
+                .order_by("restock_suggestion_id", "size_rank", "id"),
+            )
+        )
 
 
 class RestockSuggestionManager(ModelManager):
     queryset_class = RestockSuggestionQuerySet
+
+    def with_items(self):
+        return self.get_queryset().with_items()
 
 
 class RestockSuggestion(ModelMixin):
@@ -1104,12 +1227,6 @@ class RestockSuggestion(ModelMixin):
         blank=True,
         help_text="Customer order created from this restock suggestion",
     )
-    items = SchemaField(
-        schema=RestockSuggestionItemList,
-        default=list,
-        help_text="List of restock suggestion items",
-    )
-
     history = HistoricalRecords()
 
     def clean_status(self, value):
@@ -1130,28 +1247,32 @@ class RestockSuggestion(ModelMixin):
     def on_status_approved(self):
         from client.services.restock_suggestion import (
             create_co_order_from_restock_suggestion,
-            release_restock_item_reservations,
+        )
+        from inventory.services.reservation import (
+            release_for_restock_suggestion,
+            transfer_restock_to_co,
         )
 
-        self.items = release_restock_item_reservations(self.items)
         co = create_co_order_from_restock_suggestion(self)
+        if co is not None:
+            # Move the location-level holds from this suggestion's items onto
+            # the CO items so stock stays reserved until the order is delivered.
+            transfer_restock_to_co(self, list(co.items.select_related("order")))
+        else:
+            release_for_restock_suggestion(self, note="Approved without an order")
         self.customer_order = co
-        super().save(update_fields=["customer_order", "items"])
+        super().save(update_fields=["customer_order"])
 
     def on_status_rejected(self):
-        from client.services.restock_suggestion import (
-            release_restock_item_reservations,
-        )
+        from inventory.services.reservation import release_for_restock_suggestion
 
-        self.items = release_restock_item_reservations(self.items)
+        release_for_restock_suggestion(self, note="Restock suggestion rejected")
 
     @transaction.atomic
     def delete(self, *args, **kwargs):
-        from client.services.restock_suggestion import (
-            release_restock_item_reservations,
-        )
+        from inventory.services.reservation import release_for_restock_suggestion
 
-        release_restock_item_reservations(self.items)
+        release_for_restock_suggestion(self, note="Restock suggestion deleted")
         return super().delete(*args, **kwargs)
 
     @transaction.atomic
@@ -1159,20 +1280,131 @@ class RestockSuggestion(ModelMixin):
         if self.status != self._old_status:
             if hasattr(self, f"on_status_{self.status}"):
                 getattr(self, f"on_status_{self.status}")()
-            # Status hooks may mutate items (reservation release). Also persist
-            # the status timestamp set by clean_status when callers pass a narrow
-            # update_fields list (e.g. auto-reject with update_fields=["status"]).
+            # Persist the status timestamp set by clean_status when callers pass
+            # a narrow update_fields list (e.g. auto-reject with ["status"]).
             update_fields = kwargs.get("update_fields")
             if update_fields is not None:
-                extras = set()
-                if self.status in {
-                    RestockSuggestionStatusChoices.APPROVED,
-                    RestockSuggestionStatusChoices.REJECTED,
-                }:
-                    extras.add("items")
                 ts_field = f"{self.status}_at"
                 if hasattr(self, ts_field):
-                    extras.add(ts_field)
-                if extras:
-                    kwargs["update_fields"] = {*update_fields, *extras}
+                    kwargs["update_fields"] = {*update_fields, ts_field}
         super().save(*args, **kwargs)
+
+
+class RestockSuggestionItemQuerySet(ModelQuerySet):
+    def with_quantity_reserved(self):
+        """Annotate ``_quantity_reserved`` = active location-level holds."""
+        held = (
+            InventoryReservation.objects.filter(
+                restock_suggestion_item_id=OuterRef("pk"),
+                kind=ReservationKindChoices.RESERVED,
+                status=ReservationStatusChoices.ACTIVE,
+            )
+            .values("restock_suggestion_item_id")
+            .annotate(total=Sum("quantity"))
+            .values("total")[:1]
+        )
+        return self.annotate(
+            _quantity_reserved=Coalesce(
+                Subquery(held, output_field=IntegerField()), Value(0)
+            )
+        )
+
+
+class RestockSuggestionItemManager(ModelManager):
+    queryset_class = RestockSuggestionItemQuerySet
+
+    def with_quantity_reserved(self):
+        return self.get_queryset().with_quantity_reserved()
+
+
+class RestockSuggestionItem(ModelMixin):
+    """One suggested restock line for a client's weekly restock suggestion.
+
+    ``is_active`` (from ModelMixin) is the soft-delete flag: inactive lines are
+    shown with ``reject_reason`` but never reserve stock or reach the CO.
+    ``quantity_reserved`` is derived from ``InventoryReservation`` rows that
+    point at this line.
+    """
+
+    restock_suggestion = models.ForeignKey(
+        "client.RestockSuggestion",
+        on_delete=models.CASCADE,
+        related_name="items",
+    )
+    ordering = models.PositiveIntegerField(
+        default=0, help_text="Display order within the suggestion"
+    )
+    product = models.ForeignKey(
+        Product,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="restock_suggestion_items",
+    )
+    toast_product_identifier = models.CharField(max_length=255, blank=True, default="")
+    product_name = models.CharField(max_length=255, blank=True, default="")
+    image = models.CharField(
+        max_length=1024,
+        null=True,
+        blank=True,
+        help_text="Snapshot of the product image URL at suggestion time",
+    )
+    quantity_sold = models.PositiveIntegerField(default=0)
+    quantity_suggested = models.PositiveIntegerField(default=0)
+    quantity_accepted = models.PositiveIntegerField(default=0)
+    minimum_order_quantity = models.PositiveIntegerField(default=0)
+    gross_amount = models.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        default=Decimal("0"),
+        help_text="Gross sales amount for the product in the report period",
+    )
+    reject_reason = models.CharField(
+        max_length=32,
+        choices=RestockRejectReasonChoices.choices,
+        blank=True,
+        default="",
+    )
+
+    history = HistoricalRecords()
+    objects = RestockSuggestionItemManager()
+
+    class Meta:
+        ordering = ["ordering", "id"]
+        indexes = [
+            models.Index(
+                fields=["restock_suggestion", "ordering"],
+                name="rsitem_suggestion_ordering_idx",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return (
+            f"{self.product_name or self.toast_product_identifier} "
+            f"x{self.quantity_accepted} (suggestion #{self.restock_suggestion_id})"
+        )
+
+    @property
+    def quantity_reserved(self) -> int:
+        annotated = getattr(self, "_quantity_reserved", None)
+        if annotated is not None:
+            return int(annotated)
+        if not self.pk:
+            return 0
+        total = InventoryReservation.objects.filter(
+            restock_suggestion_item_id=self.pk,
+            kind=ReservationKindChoices.RESERVED,
+            status=ReservationStatusChoices.ACTIVE,
+        ).aggregate(total=Sum("quantity"))["total"]
+        return int(total or 0)
+
+    @property
+    def desired_reserved_quantity(self) -> int:
+        """Units this line should hold: ``quantity_accepted`` while active.
+
+        ``quantity_accepted`` always mirrors ``quantity_suggested`` until the
+        client edits it (see ``RestockSuggestionItemSchema`` and the serializer).
+        """
+        if not self.is_active:
+            return 0
+        return int(self.quantity_accepted or 0)

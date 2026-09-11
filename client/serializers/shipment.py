@@ -4,7 +4,7 @@ from rest_framework import serializers
 from app.utils.serializers import BaseModelSerializer
 from client.constants import ShipmentStatusChoices
 from client.models import Shipment, ShipmentItem
-from inventory.serializers import MiniProductSerializer
+from inventory.serializers import MiniProductSerializerNoInventoryLocation
 from user.serializers import AddressSerializer, UserBasicInfoSerializer
 
 from .order import OrderMiniSerializer
@@ -45,7 +45,7 @@ class ShipmentMiniSerializer(BaseModelSerializer):
 
 
 class ShipmentItemSerializer(BaseModelSerializer):
-    representor_serializers = {"product": MiniProductSerializer}
+    representor_serializers = {"product": MiniProductSerializerNoInventoryLocation}
     amount = serializers.DecimalField(
         max_digits=10,
         decimal_places=3,
@@ -97,6 +97,7 @@ class ShipmentSerializer(BaseModelSerializer):
                     for item_data in shipment_items_data
                 ]
                 ShipmentItem.objects.bulk_create(items)
+                shipment.save(update_fields=["subtotal", "updated_at"])
 
             if place_in_shipstation:
                 if not create_or_update_shipstation_order_for_shipment(shipment):
@@ -126,6 +127,7 @@ class ShipmentSerializer(BaseModelSerializer):
             and instance.status == ShipmentStatusChoices.PENDING
         ):
             self._upsert_shipment_items(instance, shipment_items_data)
+            instance.save(update_fields=["subtotal", "updated_at"])
 
         if instance.is_shipstation_order or validated_data.pop(
             "place_in_shipstation", False

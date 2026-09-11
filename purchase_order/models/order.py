@@ -4,16 +4,45 @@ from typing import Any
 
 from django.contrib.contenttypes.fields import GenericRelation
 from django.db import models
-from django.db.models import F, UniqueConstraint
+from django.db.models import F, Prefetch, UniqueConstraint, Value
+from django.db.models.functions import Coalesce, NullIf
 from django.utils import timezone
 
-from app.utils.mixins.models import ModelMixin
-from inventory.constants import MovementTypeChoices
+from app.utils.mixins.models import ModelManager, ModelMixin, ModelQuerySet
+from inventory.constants import MovementTypeChoices, shirt_size_order_case
 from inventory.models import Product
 from project.models import Project
-from purchase_order.constants import OrderStatusChoices
+from purchase_order.constants import OrderStatusChoices, VendorOverrideReasonChoices
 from purchase_order.models.vendor import Vendor, VendorService
 from user.constants import UserRoleChoices
+
+
+class OrderQuerySet(ModelQuerySet):
+    def with_items(self):
+        return self.prefetch_related(
+            Prefetch(
+                "items",
+                queryset=OrderItem.objects.select_related("product")
+                .alias(
+                    product_category=Coalesce(
+                        NullIf("product__category", Value("")),
+                        NullIf("product__parent__category", Value("")),
+                        NullIf("product__parent__parent__category", Value("")),
+                        Value(""),
+                    ),
+                    size_rank=shirt_size_order_case("product__parent__name"),
+                )
+                .order_by("product_category", "size_rank"),
+            ),
+        )
+
+
+class OrderManager(ModelManager):
+    def get_queryset(self):
+        return OrderQuerySet(self.model)
+
+    def with_items(self):
+        return self.get_queryset().with_items()
 
 
 class Order(ModelMixin):
@@ -39,6 +68,18 @@ class Order(ModelMixin):
         "Vendor",
         on_delete=models.CASCADE,
         related_name="purchase_orders",
+    )
+    vendor_override_reason = models.CharField(
+        max_length=32,
+        choices=VendorOverrideReasonChoices.choices,
+        blank=True,
+        default="",
+        help_text="Reason for overriding the vendor",
+    )
+    vendor_override_notes = models.TextField(
+        blank=True,
+        default="",
+        help_text="Notes about the vendor override",
     )
     sale_order = models.ForeignKey(
         "client.order",
@@ -146,6 +187,8 @@ class Order(ModelMixin):
         null=True,
         help_text="Data from the integration (think Thread, Sanmar, etc.)",
     )
+
+    objects = OrderManager()
 
     @classmethod
     def generate_code(cls) -> int:

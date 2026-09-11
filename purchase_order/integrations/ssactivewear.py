@@ -27,9 +27,9 @@ __base_url = "https://api.ssactivewear.com"
 __client = httpx.Client(auth=(env.str("SNS_ACCOUNT_ID"), env.str("SNS_API_KEY")))
 
 
-def __execute(method, path, params={}, json={}):
+def __execute(method, path, params={}, json={}, timeout=15):
     request = __client.build_request(
-        method=method, url=__base_url + path, params=params, json=json
+        method=method, url=__base_url + path, params=params, json=json, timeout=timeout
     )
     response = __client.send(request=request)
     try:
@@ -102,6 +102,20 @@ def get_product_info_from_url(product_url):
         product["variants"] = variants
         break  # only keeping the first
     return product
+
+
+def fetch_products(
+    skus: list[str] | None = None,
+    style: str | None = None,
+    style_id: str | int | None = None,
+):
+    response = __execute(
+        "get",
+        path="/v2/products/",
+        params={"style": style, "styleID": style_id, "sku": skus},
+        timeout=300,
+    )
+    return response
 
 
 class SSActiveWearIntegration(VendorIntegration):

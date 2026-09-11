@@ -1,19 +1,21 @@
-from django.core.exceptions import ValidationError, ObjectDoesNotExist
+from django.core.exceptions import ObjectDoesNotExist, ValidationError
 from rest_framework import serializers
+
 from app.utils.serializers import BaseModelSerializer, ContentTypeByNameSerializer
+from client.serializers import ShipmentMiniSerializer
 from library.serializers import AssetSerializer
-from project.constants import TaskStatusChoices
+from project.constants import (
+    TaskRecurrenceFrequencyChoices,
+    TaskRecurrenceStatusChoices,
+    TaskRecurrenceUnitChoices,
+    TaskStatusChoices,
+)
 from project.models import (
     Project,
     Task,
     TaskAsset,
     TaskComment,
     TaskRevision,
-)
-from project.constants import (
-    TaskRecurrenceFrequencyChoices,
-    TaskRecurrenceStatusChoices,
-    TaskRecurrenceUnitChoices,
 )
 from project.models.task import (
     TaskRecurrence,
@@ -22,14 +24,12 @@ from project.models.task import (
     TimeTracker,
 )
 from project.permissions import has_task_status_change_permission
-from project.services import task_recurrence as recurrence_service
 from project.serializers.project import ProjectMiniSerializer
-
 from project.serializers.section import SectionSerializer
-from user.serializers import UserBasicInfoSerializer
-from user.models import User
+from project.services import task_recurrence as recurrence_service
 from user.constants import UserRoleChoices
-from client.serializers import ShipmentMiniSerializer
+from user.models import User
+from user.serializers import UserBasicInfoSerializer
 
 
 class TaskTaggedObjectSerializer(BaseModelSerializer):
@@ -155,14 +155,18 @@ class ClientWiseTaskSerializer(BaseModelSerializer):
 
 
 class TaskSerializer(BaseModelSerializer):
+    shipments = ShipmentMiniSerializer(many=True, read_only=True)
+
     @property
     def representor_serializers(self):
-        from billing.serializers import BillMiniSerializer
+        from billing.serializers import (
+            BillMiniSerializer,
+            InvoiceTaskLineMiniSerializer,
+        )
         from client.serializers import OrderMiniSerializer as COMiniSerializer
         from purchase_order.serializers.order import (
             OrderMiniSerializer as POMiniSerializer,
         )
-        from billing.serializers import InvoiceTaskLineMiniSerializer
 
         return {
             "assignee": UserBasicInfoSerializer,
@@ -532,8 +536,8 @@ class UserWiseRunningTimeTrackerSerializer(serializers.Serializer):
 class ActiveTaskTimeTrackerTaskSerializer(serializers.Serializer):
     task_name = serializers.CharField(read_only=True)
     task_id = serializers.IntegerField(read_only=True)
-    task_total_duration = serializers.CharField(read_only=True)
-    tracker_total_duration = serializers.CharField(read_only=True)
+    # task_total_duration = serializers.CharField(read_only=True)
+    # tracker_total_duration = serializers.CharField(read_only=True)
 
 
 class ActiveTaskTimeTrackerSerializer(serializers.Serializer):
@@ -574,12 +578,8 @@ class TaskRecurrenceSerializer(BaseModelSerializer):
         return recurrence_service.upcoming_occurrences(obj, count=5)
 
     def validate(self, attrs):
-        starts_at = attrs.get("starts_at") or getattr(
-            self.instance, "starts_at", None
-        )
-        ends_at = attrs.get(
-            "ends_at", getattr(self.instance, "ends_at", None)
-        )
+        starts_at = attrs.get("starts_at") or getattr(self.instance, "starts_at", None)
+        ends_at = attrs.get("ends_at", getattr(self.instance, "ends_at", None))
         if starts_at and ends_at and ends_at < starts_at:
             raise serializers.ValidationError(
                 {"ends_at": "Last recurring date must be after the start date."}
@@ -646,9 +646,7 @@ class TaskRecurrenceSerializer(BaseModelSerializer):
 class TaskRecurrencePreviewSerializer(serializers.Serializer):
     """Stateless preview for the schedule picker (nothing is saved)."""
 
-    frequency = serializers.ChoiceField(
-        choices=TaskRecurrenceFrequencyChoices.choices
-    )
+    frequency = serializers.ChoiceField(choices=TaskRecurrenceFrequencyChoices.choices)
     starts_at = serializers.DateTimeField()
     ends_at = serializers.DateTimeField(required=False, allow_null=True)
     interval = serializers.IntegerField(required=False, min_value=1, default=1)
@@ -703,3 +701,65 @@ class ProductionTimelineSerializer(serializers.Serializer):
     order_date = serializers.DateField()
     due_date = serializers.DateField()
     delivery_date = serializers.DateField()
+
+
+class TaskListSerializer(BaseModelSerializer):
+    project = serializers.SerializerMethodField(method_name="get_project")
+
+    def get_project(self, obj):
+        project = obj.project
+        if not project and obj.parent:
+            project = obj.parent.project
+        return ProjectMiniSerializer(project).data if project else None
+
+    @property
+    def representor_serializers(self):
+        from billing.serializers import (
+            BillMiniSerializer,
+            InvoiceTaskLineMiniSerializer,
+        )
+        from client.serializers import OrderMiniSerializer as COMiniSerializer
+        from purchase_order.serializers.order import (
+            OrderMiniSerializer as POMiniSerializer,
+        )
+
+        return {
+            "assignee": UserBasicInfoSerializer,
+            "assigned_by": UserBasicInfoSerializer,
+            "parent": TaskMiniSerializer,
+            "customer_order": COMiniSerializer,
+            "purchase_order": POMiniSerializer,
+            "billing": BillMiniSerializer,
+        }
+
+    class Meta:
+        model = Task
+        fields = [
+            "id",
+            "name",
+            "status",
+            "project",
+            "assignee",
+            "assigned_by",
+            "parent",
+            "due_at",
+            "customer_order",
+            "purchase_order",
+            "billing",
+            "created_at",
+            "updated_at",
+        ]
+
+
+class ArchivedTaskListSerializer(TaskListSerializer):
+    count_subtasks = serializers.IntegerField(read_only=True)
+    count_completed_subtasks = serializers.IntegerField(read_only=True)
+    count_revisions = serializers.IntegerField(read_only=True)
+
+    class Meta(TaskListSerializer.Meta):
+        fields = [
+            *TaskListSerializer.Meta.fields,
+            "count_subtasks",
+            "count_completed_subtasks",
+            "count_revisions",
+        ]
