@@ -2,30 +2,95 @@ import logging
 from collections import defaultdict
 from collections.abc import Iterable
 
-from celery.app import task
+from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 
+from client.models import Company
 from inventory.integration.shopify import set_inventory_quantities
-from inventory.integration.shopify.queries import get_inventory_by_sku
-from inventory.models import FinishedProduct, InventoryLocation, Location
+from inventory.integration.shopify.queries import (
+    get_inventory_by_sku,
+    list_shopify_locations,
+)
+from inventory.integration.shopify.schemas import ShopifyInventoryLocationData
+from inventory.models import (
+    FinishedProduct,
+    InventoryLocation,
+    Location,
+    ShopifyLocation,
+)
 from inventory.schemas import (
     InventoryLocationShopifyIntegrationSchema,
     ProductShopifyIntegrationSchema,
 )
+from user.models import ClientUser
 
 logger = logging.getLogger(__name__)
 
 
-def _integration_value(integration, key):
-    if integration is None:
-        return None
-    if isinstance(integration, dict):
-        return integration.get(key)
-    return getattr(integration, key, None)
-
-
 class ShopifyInventoryService:
+    @staticmethod
+    def _company_for_store_code(shopify_store_code: str) -> Company:
+        company = Company.objects.filter(
+            shopify_store_code__iexact=shopify_store_code
+        ).first()
+        if company is not None:
+            return company
+        client_user = (
+            ClientUser.objects.filter(shopify_store_code__iexact=shopify_store_code)
+            .exclude(company__isnull=True)
+            .select_related("company")
+            .first()
+        )
+        if client_user is not None and client_user.company is not None:
+            return client_user.company
+        raise ValueError(
+            f"Company not found for Shopify store code: {shopify_store_code}"
+        )
+
+    @staticmethod
+    def pull_shopify_locations(
+        shopify_store_code: str, update_locations: bool = True
+    ) -> ShopifyInventoryLocationData:
+        data = list_shopify_locations(shopify_store_code)
+        if not update_locations:
+            return data
+
+        company = ShopifyInventoryService._company_for_store_code(shopify_store_code)
+        now = timezone.now()
+        shopify_ids = [location.id for location in data.locations]
+        existing = {
+            location.shopify_location_id: location
+            for location in ShopifyLocation.objects.filter(
+                shopify_location_id__in=shopify_ids
+            )
+        }
+        to_create: list[ShopifyLocation] = []
+        to_update: list[ShopifyLocation] = []
+        for location in data.locations:
+            if obj := existing.get(location.id):
+                obj.name = location.name
+                obj.last_sync_at = now
+                to_update.append(obj)
+            else:
+                to_create.append(
+                    ShopifyLocation(
+                        company=company,
+                        shopify_location_id=location.id,
+                        name=location.name,
+                        last_sync_at=now,
+                    )
+                )
+
+        with transaction.atomic():
+            if to_create:
+                ShopifyLocation.objects.bulk_create(to_create)
+            if to_update:
+                ShopifyLocation.objects.bulk_update(
+                    to_update, ["name", "last_sync_at"]
+                )
+        return data
+
     @staticmethod
     def pull_shopify_inventory_to_finished_products(
         shopify_store_code: str,

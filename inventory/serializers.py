@@ -12,12 +12,19 @@ from inventory.models import (
     InventoryReservation,
     Location,
     Product,
+    ShopifyLocation,
     StockMovement,
 )
 from purchase_order.serializers.vendor import VendorMiniSerializer
 from user.constants import UserRoleChoices
 from user.models import ClientUser
 from user.serializers import UserBasicInfoSerializer
+
+
+class ShopifyLocationSerializer(BaseModelSerializer):
+    class Meta:
+        model = ShopifyLocation
+        fields = "__all__"
 
 
 class ClientProductNameSerializer(BaseModelSerializer):
@@ -79,7 +86,10 @@ class LocationSerializer(BaseModelSerializer):
 
 
 class InventoryLocationSerializer(BaseModelSerializer):
-    representor_serializers = {"location": LocationSerializer}
+    representor_serializers = {
+        "location": LocationSerializer,
+        "shopify_location": ShopifyLocationSerializer,
+    }
 
     class Meta:
         model = InventoryLocation
