@@ -1016,99 +1016,6 @@ def _project_handoff_stall(project) -> bool:
 
 
 # ---------------------------------------------------------------------------
-# Monday-morning badge helpers (timing="monday")
-# These surface problems that accumulate over the week and are invisible
-# until someone manually checks. Evaluated only by scan_monday_morning_badges.
-# ---------------------------------------------------------------------------
-
-_ACTIVE_PROJECT_STATUSES = {
-    "pending", "owner_approved", "in_progress", "on_hold",
-    "review", "revision", "approved", "billable", "billed",
-}
-
-
-def _project_stale_no_update(project, days: int = 7) -> bool:
-    """True if active project has had no task or project update in `days` days."""
-    if project.status not in _ACTIVE_PROJECT_STATUSES:
-        return False
-    cutoff = timezone.now() - timedelta(days=days)
-    last_task_ts = (
-        project.tasks.order_by("-updated_at")
-        .values_list("updated_at", flat=True)
-        .first()
-    )
-    candidates = [ts for ts in [last_task_ts, project.updated_at] if ts]
-    last = max(candidates) if candidates else None
-    return last is not None and last < cutoff
-
-
-def _task_overdue_no_comment(task) -> bool:
-    """Task past due_at with zero comments (nobody wrote why it slipped)."""
-    if not task.due_at or task.due_at >= timezone.now():
-        return False
-    return not task.comments.exists()
-
-
-def _content_item_client_unresponded(item, days: int = 5) -> bool:
-    """ContentItem sitting in PENDING_CLIENT_REVIEW for 5+ days."""
-    if item.status != "pending_client_review":
-        return False
-    if not item.pending_client_review_at:
-        return False
-    return item.pending_client_review_at < timezone.now() - timedelta(days=days)
-
-
-def _po_past_lead_time(order) -> bool:
-    """PO in SENT status whose days_since_placed exceeds vendor.lead_time_days."""
-    from purchase_order.constants import OrderStatusChoices
-    if order.status != OrderStatusChoices.SENT:
-        return False
-    if not getattr(order, "placed_at", None):
-        return False
-    lead = getattr(getattr(order, "vendor", None), "lead_time_days", None)
-    if not lead:
-        return False
-    return order.days_since_placed > lead
-
-
-def _bill_past_due(bill) -> bool:
-    """Bill/Invoice past its due_date that has not been paid or cancelled."""
-    from billing.constants import BillStatusChoices
-    if bill.status in (
-        BillStatusChoices.PAID,
-        BillStatusChoices.DEPOSITED,
-        BillStatusChoices.CANCELLED,
-    ):
-        return False
-    return bool(bill.due_date) and bill.due_date < timezone.localdate()
-
-
-def _content_past_publish_date(item) -> bool:
-    """ContentItem whose scheduled_at is in the past but not yet deployed."""
-    return (
-        bool(item.scheduled_at)
-        and item.status not in ("deployed", "cancelled")
-        and item.scheduled_at < timezone.now()
-    )
-
-
-def _shoot_without_crew(shoot) -> bool:
-    """Shoot in SCHEDULED status with no ShootCrew assignments."""
-    from social.constants import ShootStatusChoices
-    return (
-        shoot.status == ShootStatusChoices.SCHEDULED
-        and not shoot.crew.exists()
-    )
-
-
-def _task_forgotten_timer(task, hours: int = 8) -> bool:
-    """Timer has been running for 8+ consecutive hours — probably forgotten."""
-    if not task.is_timer_running or not task.timer_started_at:
-        return False
-    return task.timer_started_at < timezone.now() - timedelta(hours=hours)
-
-
-# ---------------------------------------------------------------------------
 # BADGE_RULES — full rule registry
 #
 # Keys are Django model_name lowercased. Multiple rules can target the same
@@ -1311,17 +1218,6 @@ BADGE_RULES = {
                     "args_schema": [],
                 },
             ],
-        },
-        # --- Monday-morning rules ---
-        {
-            "rule_key": "prj_stale_no_update",
-            "spec_id": "PRJ-STALE",
-            "badge_type": "warning",
-            "description": "Active project — no update in 7+ days",
-            "check": _project_stale_no_update,
-            "owner_role": ["assignee", "production_manager"],
-            "timing": "monday",
-            "options": [SNOOZE_7D, DEFER_OPTION],
         },
     ],
 
@@ -1584,27 +1480,6 @@ BADGE_RULES = {
                     "args_schema": [],
                 },
             ],
-        },
-        # --- Monday-morning rules ---
-        {
-            "rule_key": "tsk_overdue_no_comment",
-            "spec_id": "TSK-STALE",
-            "badge_type": "blocking",
-            "description": "Task is overdue with no comment explaining the delay",
-            "check": _task_overdue_no_comment,
-            "owner_role": ["assignee", "production_manager"],
-            "timing": "monday",
-            "options": [OPEN_IN_EDITOR, DEFER_OPTION],
-        },
-        {
-            "rule_key": "tsk_forgotten_timer",
-            "spec_id": "TSK-TIMER",
-            "badge_type": "warning",
-            "description": "Timer has been running 8+ hours — did you forget to stop it?",
-            "check": _task_forgotten_timer,
-            "owner_role": ["assignee", "production_manager"],
-            "timing": "periodic",
-            "options": [DEFER_OPTION],
         },
     ],
 
@@ -1888,17 +1763,6 @@ BADGE_RULES = {
                 DEFER_OPTION,
             ],
         },
-        # --- Monday-morning rules ---
-        {
-            "rule_key": "po_past_lead_time",
-            "spec_id": "PO-LEAD",
-            "badge_type": "blocking",
-            "description": "PO sent to vendor but no confirmation within vendor lead time",
-            "check": lambda obj: _is_po(obj) and _po_past_lead_time(obj),
-            "owner_role": ["production_manager", "admin"],
-            "timing": "monday",
-            "options": [OPEN_IN_EDITOR, DEFER_OPTION],
-        },
     ],
 
     # ===========================================================
@@ -2014,17 +1878,6 @@ BADGE_RULES = {
             # spec: "Routes to: Jana, Jacqueline"
             "owner_role": ["production_manager", "owner"],
             "timing": "periodic",
-            "options": [OPEN_IN_EDITOR, DEFER_OPTION],
-        },
-        # --- Monday-morning rules ---
-        {
-            "rule_key": "inv_past_due",
-            "spec_id": "INV-PAST-DUE",
-            "badge_type": "blocking",
-            "description": "Invoice is past due — payment not received",
-            "check": _bill_past_due,
-            "owner_role": "admin",
-            "timing": "monday",
             "options": [OPEN_IN_EDITOR, DEFER_OPTION],
         },
     ],
@@ -2716,28 +2569,10 @@ BADGE_RULES = {
                 },
             ],
         },
-        # --- Monday-morning rules ---
-        {
-            "rule_key": "content_client_unresponded",
-            "spec_id": "CNT-UNR",
-            "badge_type": "warning",
-            "description": "Content sent to client — no response in 5+ days",
-            "check": _content_item_client_unresponded,
-            "owner_role": ["assignee", "production_manager"],
-            "timing": "monday",
-            "options": [SNOOZE_7D, DEFER_OPTION],
-        },
-        {
-            "rule_key": "content_past_publish_date",
-            "spec_id": "CNT-PPD",
-            "badge_type": "blocking",
-            "description": "Content is past its scheduled publish date and not deployed",
-            "check": _content_past_publish_date,
-            "owner_role": ["assignee", "production_manager"],
-            "timing": "monday",
-            "options": [OPEN_IN_EDITOR, DEFER_OPTION],
-        },
     ],
+
+    # ===========================================================
+    # social.ConceptBatch — S2: Client No Response to Ideation
     # ===========================================================
     "conceptbatch": [
         {
@@ -2834,17 +2669,6 @@ BADGE_RULES = {
                     "args_schema": [],
                 },
             ],
-        },
-        # --- Monday-morning rules ---
-        {
-            "rule_key": "shoot_no_crew",
-            "spec_id": "SHOOT-CREW",
-            "badge_type": "blocking",
-            "description": "Shoot is scheduled but has no crew assigned",
-            "check": _shoot_without_crew,
-            "owner_role": ["assignee", "production_manager"],
-            "timing": "monday",
-            "options": [OPEN_IN_EDITOR, DEFER_OPTION],
         },
     ],
 }
