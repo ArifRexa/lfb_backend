@@ -13,7 +13,7 @@ from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rest_framework import decorators, parsers, response, status
 from rest_framework.decorators import action, api_view, permission_classes
-from rest_framework.exceptions import APIException
+from rest_framework.exceptions import ValidationError
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.request import Request
 from rest_framework.response import Response
@@ -33,6 +33,7 @@ from inventory.filters import (
     InventoryReservationFilterSet,
     ProductFilterSet,
     ProductVariantFilterSet,
+    ShopifyLocationFilterSet,
     StockMovementFilterSet,
 )
 from inventory.integration.shopify import (
@@ -41,12 +42,14 @@ from inventory.integration.shopify import (
     list_shopify_locations,
     sync_product_with_variants,
 )
+from inventory.integration.shopify.services import ShopifyInventoryService
 from inventory.models import (
     FinishedProduct,
     InventoryLocation,
     InventoryReservation,
     Location,
     Product,
+    ShopifyLocation,
     StockMovement,
 )
 from inventory.serializers import (
@@ -60,6 +63,8 @@ from inventory.serializers import (
     ProductSerializer,
     ProductVariantOrderRowSerializer,
     ProductVariantSerializer,
+    ShopifyLocationSerializer,
+    ShopifyLocationSyncSerializer,
     StockMovementSerializer,
 )
 from purchase_order.integrations.ssactivewear import (
@@ -763,6 +768,53 @@ class InventoryReservationViewSet(BaseModelViewSet):
         "updated_at",
         "released_at",
     ]
+
+
+def _own_company_q(user) -> Q:
+    return Q(company=user.company)
+
+
+class ShopifyLocationViewSet(BaseModelViewSet):
+    """Read-only mirror of Shopify locations; rows are maintained by the sync service."""
+
+    serializer_class = ShopifyLocationSerializer
+    queryset = ShopifyLocation.objects.select_related("company").all()
+    http_method_names = ["get", "post"]  # post is only for the ``sync`` action
+    filterset_class = ShopifyLocationFilterSet
+    search_fields = ["name", "shopify_location_id", "company__name"]
+    ordering_fields = ["id", "name", "last_sync_at", "created_at", "updated_at"]
+    audience_lookups = {
+        UserRoleChoices.CLIENT: _own_company_q,
+        UserRoleChoices.COMPANY_ADMIN: _own_company_q,
+        UserRoleChoices.COMPANY_MANAGER: _own_company_q,
+    }
+
+    def create(self, request, *args, **kwargs):
+        return self.http_method_not_allowed(request, *args, **kwargs)
+
+    @extend_schema(
+        request=ShopifyLocationSyncSerializer,
+        responses={200: ShopifyLocationSerializer(many=True)},
+        description=(
+            "Pull locations from Shopify for a store and upsert them into "
+            "ShopifyLocation. Returns the synced rows for that store."
+        ),
+    )
+    @decorators.action(methods=["post"], detail=False, url_path="sync")
+    def sync(self, request, *args, **kwargs):
+        serializer = ShopifyLocationSyncSerializer(
+            data=request.data, context=self.get_serializer_context()
+        )
+        serializer.is_valid(raise_exception=True)
+        store_code = serializer.validated_data["store_code"]
+        try:
+            ShopifyInventoryService.pull_shopify_locations(store_code)
+        except ValueError as exc:  # no company mapped to this store code
+            raise ValidationError({"store_code": str(exc)})
+        queryset = self.filter_queryset(self.get_queryset()).filter(
+            company__shopify_store_code__iexact=store_code
+        )
+        return Response(self.get_serializer(queryset, many=True).data)
 
 
 class ShopifyInventoryWebhookView(APIView):

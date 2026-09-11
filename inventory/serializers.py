@@ -27,6 +27,45 @@ class ShopifyLocationSerializer(BaseModelSerializer):
         fields = "__all__"
 
 
+class ShopifyLocationSyncSerializer(serializers.Serializer):
+    """Resolve which Shopify store to sync locations for.
+
+    Client-side roles are pinned to their own company's store; staff may pass
+    any ``store_code`` (falling back to their own if omitted).
+    """
+
+    CLIENT_ROLES = (
+        UserRoleChoices.CLIENT,
+        UserRoleChoices.COMPANY_ADMIN,
+        UserRoleChoices.COMPANY_MANAGER,
+    )
+
+    store_code = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        help_text="Shopify store code, e.g. 'lfb-scout'. Ignored for client roles.",
+    )
+
+    def validate(self, attrs: dict) -> dict:
+        user = self.context["request"].user
+        company = getattr(user, "company", None)
+        own = (
+            getattr(company, "shopify_store_code", "")
+            or getattr(user, "shopify_store_code", "")
+            or ""
+        ).strip()
+        if user.role in self.CLIENT_ROLES:
+            store_code = own
+        else:
+            store_code = (attrs.get("store_code") or own).strip()
+        if not store_code:
+            raise serializers.ValidationError(
+                {"store_code": "store_code is required."}
+            )
+        attrs["store_code"] = store_code.lower()
+        return attrs
+
+
 class ClientProductNameSerializer(BaseModelSerializer):
     def to_representation(self, instance):
         """
