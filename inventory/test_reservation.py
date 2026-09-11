@@ -627,3 +627,47 @@ class InventoryReservationViewSetTests(APITestCase):
         response = self.client.get(self.url, {"search": self.product.sku})
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(response.data["count"], 1)
+
+
+class InventoryLocationViewSetGeneratedFieldTests(APITestCase):
+    """PATCH responses must reflect DB-computed ``quantity_available``."""
+
+    def setUp(self):
+        self.staff = User.objects.create_user(
+            email=f"staff{_uid()}@example.com",
+            username=f"staff{_uid()}",
+            name="Staff",
+            password="testpass",
+            role=UserRoleChoices.ADMIN,
+        )
+        self.client_user = _client()
+        self.product = _product(self.client_user, sku=f"SKU-{_uid()}")
+        self.warehouse = _location("Warehouse", ordering=1)
+        self.inv = _stock(self.product, self.warehouse, 556, client=self.client_user)
+        self.suggestion = _suggestion(self.client_user)
+        self.line = _line(self.suggestion, self.product, accepted=14)
+        svc.set_reserved_quantity(
+            self.product,
+            14,
+            client_id=self.client_user.pk,
+            restock_suggestion_item=self.line,
+        )
+        self.client.force_authenticate(user=self.staff)
+
+    def test_patch_quantity_returns_fresh_quantity_available(self):
+        self.inv.refresh_from_db()
+        self.assertEqual(self.inv.quantity_available, 556 - 14)
+
+        response = self.client.patch(
+            f"/api/v1/inventory/locations/{self.inv.pk}/",
+            {"quantity": 44},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["quantity"], 44)
+        self.assertEqual(response.data["quantity_reserved"], 14)
+        self.assertEqual(response.data["quantity_available"], 44 - 14)
+        self.assertEqual(
+            response.data["quantity_available"],
+            InventoryLocation.objects.get(pk=self.inv.pk).quantity_available,
+        )

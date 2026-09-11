@@ -4,6 +4,7 @@ from datetime import date, datetime, timedelta
 from typing import Any, Literal, Protocol
 
 import polars as pl
+from django.db import models
 from django.db.models import Q, QuerySet
 from django.http import HttpResponse
 from django.template.loader import render_to_string
@@ -59,6 +60,19 @@ class BaseListView(generics.ListAPIView):
         return super().paginate_queryset(queryset)
 
 
+def _refresh_generated_fields(instance: models.Model | None) -> None:
+    """Reload DB-computed GeneratedField columns; Django returns them only on INSERT."""
+    if instance is None or instance.pk is None:
+        return
+    names = [
+        field.attname
+        for field in instance._meta.concrete_fields
+        if isinstance(field, models.GeneratedField)
+    ]
+    if names:
+        instance.refresh_from_db(fields=names)
+
+
 @extend_schema(
     parameters=[
         OpenApiParameter(
@@ -111,6 +125,14 @@ class BaseModelViewSet(
         ):
             context["extendable_fields"] = extendable_fields.split(",")
         return context
+
+    def perform_create(self, serializer):
+        super().perform_create(serializer)
+        _refresh_generated_fields(serializer.instance)
+
+    def perform_update(self, serializer):
+        super().perform_update(serializer)
+        _refresh_generated_fields(serializer.instance)
 
 
 class AnalyticsDataViewMixin(generics.ListAPIView):
