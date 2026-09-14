@@ -1642,6 +1642,27 @@ def process_fireflies_webhook_task(
         recorded_by = meeting.recorded_by
         meeting.save()
 
+        #meeting dedup (±5 min + 2+ shared participants)
+        from integration.services.fireflies_dedup import (
+            find_duplicate_meeting,
+            link_as_duplicate,
+        )
+
+        canonical = find_duplicate_meeting(meeting)
+        if canonical:
+            link_as_duplicate(meeting, canonical)
+            logger.info(
+                "Meeting %s is a duplicate of canonical %s — skipping intake/extraction",
+                meeting.id,
+                canonical.id,
+            )
+            return {
+                "status": "skipped",
+                "reason": "duplicate_meeting",
+                "meeting_id": meeting.id,
+                "canonical_meeting_id": canonical.id,
+            }
+
         index_fireflies_participants_task.delay(meeting.id)
 
         logger.info(
@@ -1764,8 +1785,20 @@ def extract_meeting_action_items_task(meeting_id: int):
 
     try:
         meeting = FirefliesMeeting.objects.select_related(
-            "project", "recorded_by"
+            "project", "recorded_by", "canonical_meeting"
         ).get(id=meeting_id)
+
+        if meeting.canonical_meeting_id:
+            logger.info(
+                "Meeting %s is a duplicate of %s, skipping extraction",
+                meeting_id,
+                meeting.canonical_meeting_id,
+            )
+            return {
+                "status": "skipped",
+                "reason": "duplicate_meeting",
+                "canonical_meeting_id": meeting.canonical_meeting_id,
+            }
 
         if meeting.status == "disregarded":
             logger.info(f"Meeting {meeting_id} is disregarded, skipping extraction")
