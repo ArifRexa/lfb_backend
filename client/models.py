@@ -1411,6 +1411,7 @@ class RestockSuggestionItem(ModelMixin):
         blank=True,
         default="",
     )
+    rejected_at = models.DateTimeField(null=True, blank=True)
 
     history = HistoricalRecords()
     objects = RestockSuggestionItemManager()
@@ -1429,6 +1430,11 @@ class RestockSuggestionItem(ModelMixin):
             f"{self.product_name or self.toast_product_identifier} "
             f"x{self.quantity_accepted} (suggestion #{self.restock_suggestion_id})"
         )
+
+    def clean_rejected_at(self, value):
+        if self.reject_reason and not value:
+            return timezone.now()
+        return value
 
     @property
     def quantity_reserved(self) -> int:
