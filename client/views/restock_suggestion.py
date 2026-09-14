@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from django.db.models import Q
+from django.db.models import Count, Q, Sum
 from drf_spectacular.utils import OpenApiResponse, extend_schema
 from rest_framework import status
 from rest_framework.decorators import action
@@ -26,7 +26,7 @@ from user.constants import UserRoleChoices
 
 
 class RestockSuggestionViewSet(BaseModelViewSet):
-    queryset = RestockSuggestion.objects.all()
+    queryset = RestockSuggestion.objects.with_items().all()
     serializer_class = RestockSuggestionSerializer
     filterset_class = RestockSuggestionFilterSet
     search_fields = ["client__name", "client__email"]
@@ -37,8 +37,18 @@ class RestockSuggestionViewSet(BaseModelViewSet):
         "list": RestockSuggestionListSerializer,
     }
 
+    action_querysets = {
+        "list": RestockSuggestion.objects.annotate(
+            count_items=Count("items", filter=Q(items__is_active=True)),
+            total_sold=Sum("items__quantity_sold"),
+            total_suggested=Sum(
+                "items__quantity_suggested", filter=Q(items__is_active=True)
+            ),
+        )
+    }
+
     def get_queryset(self):
-        qs = super().get_queryset().with_items()
+        qs = super().get_queryset()
         user = self.request.user
         if user and getattr(user, "role", None) in [
             UserRoleChoices.CLIENT,

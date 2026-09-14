@@ -8,7 +8,7 @@ from django.contrib.contenttypes.fields import GenericRelation
 from django.contrib.postgres.fields import ArrayField
 from django.db import models, transaction
 from django.db.models import F, IntegerField, OuterRef, Prefetch, Subquery, Sum, Value
-from django.db.models.functions import Cast, Coalesce, Concat
+from django.db.models.functions import Cast, Coalesce, Concat, NullIf
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 from simple_history.models import HistoricalRecords
@@ -27,7 +27,11 @@ from client.schemas import (
     CustomItemListSchema,
     EndCustomerAddressSchema,
 )
-from inventory.constants import ReservationKindChoices, ReservationStatusChoices
+from inventory.constants import (
+    ReservationKindChoices,
+    ReservationStatusChoices,
+    shirt_size_order_case,
+)
 from inventory.models import InventoryReservation, Product
 from learning.models import NameModelMixin
 from project.constants import TaskStatusChoices
@@ -37,6 +41,62 @@ CLIENT_USER_MODEL = "user.ClientUser"
 USER_MODEL = "user.User"
 
 logger = logging.getLogger(__name__)
+
+
+class OrderQuerySet(ModelQuerySet):
+    def with_items(self):
+        return self.prefetch_related(
+            Prefetch(
+                "items",
+                queryset=OrderItem.objects.select_related("product")
+                .alias(
+                    product_category=Coalesce(
+                        NullIf("product__category", Value("")),
+                        NullIf("product__parent__category", Value("")),
+                        NullIf("product__parent__parent__category", Value("")),
+                        Value(""),
+                    ),
+                    size_rank=shirt_size_order_case("product__parent__name"),
+                )
+                .order_by("product_category", "size_rank"),
+            ),
+        )
+
+
+class ShipmentQuerySet(ModelQuerySet):
+    def with_items(self):
+        return self.prefetch_related(
+            Prefetch(
+                "items",
+                queryset=ShipmentItem.objects.select_related("product")
+                .alias(
+                    product_category=Coalesce(
+                        NullIf("product__category", Value("")),
+                        NullIf("product__parent__category", Value("")),
+                        NullIf("product__parent__parent__category", Value("")),
+                        Value(""),
+                    ),
+                    size_rank=shirt_size_order_case("product__parent__name"),
+                )
+                .order_by("product_category", "size_rank"),
+            ),
+        )
+
+
+class ShipmentManager(ModelManager):
+    def get_queryset(self):
+        return ShipmentQuerySet(self.model)
+
+    def with_items(self):
+        return self.get_queryset().with_items()
+
+
+class OrderManager(ModelManager):
+    def get_queryset(self):
+        return OrderQuerySet(self.model)
+
+    def with_items(self):
+        return self.get_queryset().with_items()
 
 
 class Company(NameModelMixin):
@@ -697,6 +757,8 @@ class Order(ModelMixin):
         help_text="Additional information about the order",
     )
 
+    objects = OrderManager()
+
     def clean_status(self, value):
         if self.status != self._old_status and not getattr(self, f"{value}_at", None):
             setattr(self, f"{value}_at", timezone.now())
@@ -712,11 +774,12 @@ class Order(ModelMixin):
     @property
     def subtotal(self) -> Decimal:
         catalog_total = sum(
-            (item.amount for item in self.items.all()), start=Decimal("0")
+            (item.amount or Decimal("0") for item in self.items.all()),
+            start=Decimal("0"),
         )
         custom_total = sum(
             (
-                Decimal(str(item["unit_price"])) * item.get("quantity", 0)
+                Decimal(str(item["unit_price"])) * (item.get("quantity") or 0)
                 for item in (self.custom_items or [])
                 if item.get("unit_price") is not None
             ),
@@ -815,6 +878,13 @@ class OrderItem(ModelMixin):
     paid_at = models.DateTimeField(null=True, blank=True, editable=False)
     cancelled_at = models.DateTimeField(null=True, blank=True, editable=False)
 
+    amount = models.GeneratedField(
+        expression=F("unit_price") * F("quantity"),
+        output_field=models.DecimalField(max_digits=16, decimal_places=3),
+        db_persist=True,
+        help_text="Amount of the order item sales",
+    )
+
     # class Meta:
     #     constraints = [
     #         constraints.UniqueConstraint(
@@ -823,12 +893,6 @@ class OrderItem(ModelMixin):
     #         )
     #     ]
 
-    @property
-    def amount(self) -> Decimal:
-        if self.unit_price is None:
-            return Decimal("0")
-        return self.unit_price * self.quantity
-
     def clean_status(self, value):
         if self.status != self._old_status and not getattr(self, f"{value}_at", None):
             setattr(self, f"{value}_at", timezone.now())
@@ -836,6 +900,7 @@ class OrderItem(ModelMixin):
 
 
 class Shipment(ModelMixin):
+    objects = ShipmentManager()
     _old_status = ""
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
@@ -987,15 +1052,33 @@ class Shipment(ModelMixin):
         null=True,
         blank=True,
         default=Decimal(0),
-        help_text="Shipping amount of the shipment",
-        db_comment="Shipping amount of the shipment",
+        help_text="Shipping amount of the shipment from Integration (ShipStation, etc.)",
+        db_comment="Shipping amount of the shipment from Integration. Might not be the actual shipping amount.",
+    )
+    shipping_amount_override = models.DecimalField(
+        max_digits=16,
+        decimal_places=3,
+        null=True,
+        blank=True,
+        default=Decimal(0),
+        help_text="Actual Shipping amount of the shipment",
+        db_comment="Actual Shipping amount of the shipment",
     )
 
     amount = models.GeneratedField(
-        expression=F("subtotal") + F("tax_amount") + F("shipping_amount"),
+        expression=(
+            F("subtotal")
+            + Coalesce(F("tax_amount"), Value(Decimal("0")))
+            + Coalesce(
+                NullIf(F("shipping_amount_override"), Value(Decimal("0"))),
+                F("shipping_amount"),
+                Value(Decimal("0")),
+            )
+        ),
         output_field=models.DecimalField(max_digits=16, decimal_places=3),
         db_persist=True,
     )
+
     amount_paid = models.DecimalField(
         max_digits=16,
         decimal_places=3,
@@ -1061,7 +1144,7 @@ class Shipment(ModelMixin):
     def calculate_subtotal(self) -> Decimal:
         items_total = (
             sum(
-                (item.amount for item in self.items.all()),
+                (item.amount or Decimal("0") for item in self.items.all()),
                 start=Decimal("0"),
             )
             if self.pk
@@ -1069,7 +1152,7 @@ class Shipment(ModelMixin):
         )
         custom_total = sum(
             (
-                Decimal(str(item["unit_price"])) * item.get("quantity", 0)
+                Decimal(str(item["unit_price"])) * (item.get("quantity") or 0)
                 for item in (self.custom_items or [])
                 if item.get("unit_price") is not None
             ),
@@ -1132,8 +1215,8 @@ class RestockSuggestionQuerySet(ModelQuerySet):
                 "items",
                 queryset=RestockSuggestionItem.objects.with_quantity_reserved()
                 .select_related("product")
-                .prefetch_related("product__inventory_locations")
-                .order_by("ordering", "id"),
+                .alias(size_rank=shirt_size_order_case("product__parent__name"))
+                .order_by("restock_suggestion_id", "size_rank", "id"),
             )
         )
 
@@ -1367,7 +1450,8 @@ class RestockSuggestionItem(ModelMixin):
         """Units this line should hold: ``quantity_accepted`` while active.
 
         ``quantity_accepted`` always mirrors ``quantity_suggested`` until the
-        client edits it (see ``RestockSuggestionItemSchema`` and the serializer).
+        client edits it (see ``client.services.hattie_b._new_item`` and the
+        serializer).
         """
         if not self.is_active:
             return 0

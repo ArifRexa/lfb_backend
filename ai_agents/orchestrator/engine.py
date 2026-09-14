@@ -2337,13 +2337,9 @@ class AgentOrchestrator:
             name in USER_DEFAULT_TOOLS
             and self.user
             and not args.get("user_id")
-            and not _is_badge_manager(self.user)
         ):
-            # Scope badge reads to the current user by default for regular
-            # employees ("show me my badges" UX). Managers/owners get the
-            # full view by default (matches BadgeViewSet.get_queryset) so
-            # questions like "all task badges" return everyone's. The LLM
-            # can still override by explicitly passing a user_id.
+            # Scope badge reads to the current user's inbox (owner, routed_to,
+            # or escalated_to). Managers do not get a wider default view.
             args = {**args, "user_id": self.user.id}
 
         # Loop guard: if the agent has already failed this exact call

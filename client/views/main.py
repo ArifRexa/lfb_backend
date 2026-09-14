@@ -110,8 +110,8 @@ class BrandKitViewSet(BaseModelViewSet):
 class OrderViewSet(BaseModelViewSet, ExportMixin):
     serializer_class = OrderSerializer
     queryset = (
-        Order.objects.select_related("client", "task", "task__project")
-        .prefetch_related("staffs", "items", "items__product")
+        Order.objects.with_items()
+        .select_related("client", "task", "task__project")
         .all()
     )
     action_querysets = {

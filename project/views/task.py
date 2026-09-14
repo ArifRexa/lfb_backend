@@ -210,12 +210,17 @@ class TaskReportMixin(ExportMixin):
     billable_task_report_ordering_fields = BILLABLE_TASK_EXPORT_COLUMNS
 
     @staticmethod
-    def _billable_task_time_tracker_filter(outer_ref="id"):
-        return TimeTracker.objects.filter(
+    def _billable_task_time_tracker_filter(outer_ref="id", after=None, before=None):
+        qs = TimeTracker.objects.filter(
             Q(task_id=OuterRef(outer_ref))
             | Q(task__parent_id=OuterRef(outer_ref))
             | Q(task__parent_version_id=OuterRef(outer_ref)),
         )
+        if after:
+            qs = qs.filter(date__gte=after)
+        if before:
+            qs = qs.filter(date__lte=before)
+        return qs
 
     @staticmethod
     def _billable_task_related_task_ids_subquery():
@@ -260,14 +265,29 @@ class TaskReportMixin(ExportMixin):
         )
 
     @staticmethod
-    def _billable_task_cumulative_duration_subquery():
-        return (
-            TimeTracker.objects.filter(
-                task_id__in=Subquery(
-                    TaskReportMixin._billable_task_related_task_ids_subquery()
-                )
+    def _billable_task_tracking_period_bounds(request):
+        params = request.query_params
+        after = parse_date(params.get("tracking_period_after", "")) or parse_date(
+            params.get("timer_date_range_after", "")
+        )
+        before = parse_date(params.get("tracking_period_before", "")) or parse_date(
+            params.get("timer_date_range_before", "")
+        )
+        return after, before
+
+    @staticmethod
+    def _billable_task_cumulative_duration_subquery(after=None, before=None):
+        qs = TimeTracker.objects.filter(
+            task_id__in=Subquery(
+                TaskReportMixin._billable_task_related_task_ids_subquery()
             )
-            .order_by()
+        )
+        if after:
+            qs = qs.filter(date__gte=after)
+        if before:
+            qs = qs.filter(date__lte=before)
+        return (
+            qs.order_by()
             .values(_group=Value(1, output_field=IntegerField()))
             .annotate(
                 total=Sum("total_duration", default=datetime.timedelta(0)),
@@ -343,8 +363,13 @@ class TaskReportMixin(ExportMixin):
         }
 
     def get_billable_tasks_report_queryset(self, request):
-        time_trackers = self._billable_task_time_tracker_filter()
-        cumulative_duration_subq = self._billable_task_cumulative_duration_subquery()
+        after, before = self._billable_task_tracking_period_bounds(request)
+        time_trackers = self._billable_task_time_tracker_filter(
+            after=after, before=before
+        )
+        cumulative_duration_subq = self._billable_task_cumulative_duration_subquery(
+            after=after, before=before
+        )
         qs = (
             Task.objects.filter(
                 parent__isnull=True,

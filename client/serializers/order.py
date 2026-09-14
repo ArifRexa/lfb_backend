@@ -198,9 +198,11 @@ class OrderSerializer(BaseModelSerializer):
             ],
         )
         OrderItem.objects.filter(id__in=existing_items.keys()).delete()
-        # bulk_create / bulk_update bypass signals: align location-level holds
-        # for the (new) item set explicitly.
-        sync_co_item_reservations(instance, list(instance.items.all()))
+        # Prefetch from with_items() stays stale after delete/create; sync the
+        # live item set and drop the cache so later reads hit the DB.
+        if getattr(instance, "_prefetched_objects_cache", None):
+            instance._prefetched_objects_cache.pop("items", None)
+        sync_co_item_reservations(instance, to_update_items + to_create_items)
 
     @transaction.atomic
     def create(self, validated_data):
@@ -230,6 +232,10 @@ class OrderSerializer(BaseModelSerializer):
 class OrderMiniSerializer(BaseModelSerializer):
     project_name = serializers.CharField(source="project.name", read_only=True)
     client_name = serializers.CharField(source="client.name", read_only=True)
+    shopify_order_number = serializers.SerializerMethodField()
+
+    def get_shopify_order_number(self, obj:Order):
+        return getattr(obj.additional_info, "shopify_order_number", None)
 
     class Meta:
         model = Order
@@ -238,4 +244,5 @@ class OrderMiniSerializer(BaseModelSerializer):
             "code",
             "project_name",
             "client_name",
+            "shopify_order_number",
         ]

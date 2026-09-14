@@ -132,18 +132,12 @@ class ProductViewSet(BaseModelViewSet):
     ordering_field_map = {
         "total_quantity": "aggregated_total_quantity",
     }
-
-    def get_queryset(self):
-        if self.action == "list":
-            return (
-                Product.objects.filter(parent__isnull=True)
-                .with_parent_list_annotations()
-                .annotate(count_children=F("count_variant"))
-                .select_related("client", "supplier")
-            )
-
-        qs = super().get_queryset()
-        return qs
+    action_querysets = {
+        "list": Product.objects.with_parent_list_annotations()
+        .filter(parent__isnull=True)
+        .annotate(count_children=F("count_variant"))
+        .select_related("client", "supplier"),
+    }
 
     @decorators.action(
         methods=["put"],
@@ -197,8 +191,8 @@ class ProductViewSet(BaseModelViewSet):
     )
     def list_mini(self, request: Request, *args, **kwargs) -> Response:
         queryset = self.filter_queryset(
-            Product.objects.filter(parent__isnull=True)
-            .with_parent_list_annotations()
+            Product.objects.with_parent_list_annotations()
+            .filter(parent__isnull=True)
             .select_related("supplier")
         )
         pagination_type = request.query_params.get("pagination_type", "").lower()
