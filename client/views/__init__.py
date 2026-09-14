@@ -5,11 +5,9 @@ from client.views.main import (
     ClientViewSet,
     OrderItemViewSet,
     OrderViewSet,
-    ShippingReportViewSet,
-    ShipStationTrackingWebhookView,
 )
 from client.views.others import ClientShopRoleViewSet
-from client.views.shipment import ShipmentViewSet
+from client.views.shipment import ShipmentViewSet, ShippingReportViewSet
 
 __all__ = [
     "ActionRequiredTaskViewSet",
@@ -21,5 +19,4 @@ __all__ = [
     "OrderViewSet",
     "ShipmentViewSet",
     "ShippingReportViewSet",
-    "ShipStationTrackingWebhookView",
 ]

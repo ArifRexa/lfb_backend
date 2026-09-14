@@ -967,12 +967,12 @@ class Shipment(ModelMixin):
         default="",
         help_text="Additional details about the current status of the shipment",
     )
-    recipient = models.CharField(
-        max_length=255,
-        blank=True,
-        default="",
-        help_text="Recipient name imported from ShipStation CSV",
-    )
+    # recipient = models.CharField(
+    #     max_length=255,
+    #     blank=True,
+    #     default="",
+    #     help_text="Recipient name imported from ShipStation CSV",
+    # )
 
     pending_at = models.DateTimeField(
         auto_now_add=True,
@@ -1060,7 +1060,6 @@ class Shipment(ModelMixin):
         decimal_places=3,
         null=True,
         blank=True,
-        default=Decimal(0),
         help_text="Actual Shipping amount of the shipment",
         db_comment="Actual Shipping amount of the shipment",
     )
@@ -1070,7 +1069,7 @@ class Shipment(ModelMixin):
             F("subtotal")
             + Coalesce(F("tax_amount"), Value(Decimal("0")))
             + Coalesce(
-                NullIf(F("shipping_amount_override"), Value(Decimal("0"))),
+                F("shipping_amount_override"),
                 F("shipping_amount"),
                 Value(Decimal("0")),
             )

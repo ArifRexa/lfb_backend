@@ -12,7 +12,7 @@ from django.utils import timezone
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rest_framework import decorators, generics, response, viewsets
-from styleframe import StyleFrame
+from styleframe import StyleFrame, Styler
 
 from app.utils import get_last_date_of_week
 from app.utils.filters import BaseModelFilterSet
@@ -312,6 +312,7 @@ class ExportMixin:
         exclude_columns=None,
         change_types=None,
         format_types=None,
+        currency_columns=None,
         filename="",
         *args,
         **kwargs,
@@ -334,6 +335,7 @@ class ExportMixin:
         exclude_columns = exclude_columns or []
         change_types = change_types or {}
         format_types = format_types or []
+        currency_columns = currency_columns or []
 
         if not data:
             return HttpResponse("No data to export", status=204)
@@ -381,6 +383,15 @@ class ExportMixin:
                                 .alias(col)
                             )
 
+        for col in currency_columns:
+            if col in df.columns:
+                try:
+                    df = df.with_columns(
+                        df[col].cast(pl.Float64, strict=False).alias(col)
+                    )
+                except Exception:
+                    pass
+
         df = df.rename(rename_columns)
         df = df.drop([c for c in exclude_columns if c in df.columns])
 
@@ -395,6 +406,31 @@ class ExportMixin:
 
         bytes_io = io.BytesIO()
         sf = StyleFrame(df.to_dicts())
+        currency_headers = [
+            rename_columns.get(col, col)
+            for col in currency_columns
+            if rename_columns.get(col, col) in df.columns
+        ]
+        if currency_headers:
+            sf.apply_column_style(
+                cols_to_style=currency_headers,
+                styler_obj=Styler(
+                    number_format="$#,##0.00",
+                    horizontal_alignment="right",
+                ),
+                use_default_formats=False,
+                style_header=False,
+            )
+        non_currency_headers = [
+            col for col in df.columns if col not in currency_headers
+        ]
+        if non_currency_headers:
+            sf.apply_column_style(
+                cols_to_style=non_currency_headers,
+                styler_obj=Styler(horizontal_alignment="center"),
+                use_default_formats=False,
+                style_header=False,
+            )
 
         with StyleFrame.ExcelWriter(bytes_io) as writer:
             sf.to_excel(writer, best_fit=list(df.columns))

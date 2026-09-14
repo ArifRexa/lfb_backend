@@ -11,7 +11,6 @@ from client.views import (
     OrderViewSet,
     ShipmentViewSet,
     ShippingReportViewSet,
-    ShipStationTrackingWebhookView,
 )
 from client.views.restock_suggestion import (
     RestockSuggestionItemViewSet,
@@ -60,10 +59,5 @@ urlpatterns += [
         "additional-store-info/<int:client_id>/",
         ClientAdditionalStoreInfoViewSet.as_view({"get": "retrieve"}),
         name="client-additional-store-info",
-    ),
-    path(
-        "webhooks/shipstation/tracking/",
-        ShipStationTrackingWebhookView.as_view(),
-        name="shipstation-tracking-webhook",
     ),
 ]

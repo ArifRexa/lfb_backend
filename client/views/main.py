@@ -11,6 +11,7 @@ from django.contrib.auth import get_user_model
 from django.db import transaction
 from django.db.models import (
     Case,
+    CharField,
     Count,
     DecimalField,
     DurationField,
@@ -27,14 +28,21 @@ from django.db.models import (
     Value,
     When,
 )
-from django.db.models.functions import Coalesce, Extract, Round, TruncMonth, TruncWeek
+from django.db.models.functions import (
+    Coalesce,
+    Extract,
+    NullIf,
+    Round,
+    TruncMonth,
+    TruncWeek,
+)
 from django.http import JsonResponse
 from django.utils import timezone
 from django.utils.dateparse import parse_date
 from django.utils.timezone import now
 from django.views import View
 from drf_spectacular.utils import OpenApiExample, extend_schema, inline_serializer
-from rest_framework import decorators, serializers, viewsets
+from rest_framework import decorators, serializers
 from rest_framework.authentication import TokenAuthentication
 from rest_framework.exceptions import ValidationError
 from rest_framework.filters import OrderingFilter
@@ -53,7 +61,6 @@ from client.filters import (
     OrderFilterSet,
     OrderItemFilterSet,
 )
-from client.integrations.shipstation import SHIPSTATION_TRACKING_STATUS_MAPPING
 from client.models import (
     BrandKit,
     Order,
@@ -945,325 +952,4 @@ class ClientViewSet(BaseModelViewSet, ClientReportsViewSetMixin):
                 "needs_your_attention": needs_your_attention,
                 "last_week_sold": sum,
             }
-        )
-
-
-class ShippingReportViewSet(viewsets.GenericViewSet, ExportMixin):
-    def get_shipstation_report_queryset(self, request):
-        qs = Shipment.objects.select_related("client", "order").filter(
-            is_shipstation_order=True
-            # is_shipstation_order=False
-        )
-
-        search = request.query_params.get("search", "").strip()
-        from_date = parse_date(request.query_params.get("from_date", ""))
-        to_date = parse_date(request.query_params.get("to_date", ""))
-
-        q = Q()
-
-        if client_id := request.query_params.get("client"):
-            q &= Q(client_id=client_id)
-
-        if order_id := request.query_params.get("order"):
-            q &= Q(order_id=order_id)
-
-        if status := request.query_params.get("status"):
-            q &= Q(status=status)
-
-        if ship_via := request.query_params.get("ship_via"):
-            q &= Q(ship_via__icontains=ship_via)
-
-        if from_date:
-            q &= Q(created_at__date__gte=from_date)
-
-        if to_date:
-            q &= Q(created_at__date__lte=to_date)
-
-        if search:
-            qs = qs.filter(
-                Q(tracking_number__icontains=search)
-                | Q(shipstation_shipment_id__icontains=search)
-                | Q(recipient__icontains=search)
-                | Q(order__code__icontains=search)
-                | Q(client__name__icontains=search)
-                | Q(service__icontains=search)
-            )
-
-        return qs.filter(q)
-
-    @decorators.action(
-        methods=["get"], detail=False, url_path="reports/shipstation-shipments"
-    )
-    def get_shipstation_shipments(self, request):
-        qs = list(
-            self.get_shipstation_report_queryset(request).values(
-                "id",
-                "tracking_number",
-                "shipstation_shipment_id",
-                "status",
-                "status_description",
-                "client_id",
-                "client__name",
-                "order_id",
-                "order__code",
-                "recipient",
-                "ship_via",
-                "service",
-                "zone",
-                "subtotal",
-                "tax_amount",
-                "amount",
-                "placed_at",
-                "delivered_at",
-                "created_at",
-                "shipping_amount",
-            )
-        )
-        return Response(qs)
-
-    @decorators.action(
-        methods=["get"],
-        detail=False,
-        url_path="reports/shipstation-shipments/export/xlsx",
-    )
-    def export_shipstation_shipments(self, request):
-        qs = self.get_shipstation_report_queryset(request).values(
-            "id",
-            "tracking_number",
-            "shipstation_shipment_id",
-            "status",
-            "status_description",
-            "client_id",
-            "client__name",
-            "order_id",
-            "order__code",
-            "recipient",
-            "ship_via",
-            "service",
-            "zone",
-            "subtotal",
-            "tax_amount",
-            "amount",
-            "placed_at",
-            "delivered_at",
-            "created_at",
-        )
-        return ExportMixin.export_xlsx(
-            self,
-            request=request,
-            queryset=qs,
-            columns=[
-                "id",
-                "tracking_number",
-                "shipstation_shipment_id",
-                "status",
-                "status_description",
-                "client_id",
-                "client__name",
-                "order_id",
-                "order__code",
-                "recipient",
-                "ship_via",
-                "service",
-                "zone",
-                "subtotal",
-                "tax_amount",
-                "amount",
-                "placed_at",
-                "delivered_at",
-                "created_at",
-            ],
-            rename_columns={
-                "id": "Shipment ID",
-                "tracking_number": "Tracking Number",
-                "shipstation_shipment_id": "ShipStation Shipment ID",
-                "status": "Status",
-                "status_description": "Status Description",
-                "client_id": "Client ID",
-                "client__name": "Client Name",
-                "order_id": "Order ID",
-                "order__code": "Order Code",
-                "recipient": "Recipient",
-                "ship_via": "Ship Via",
-                "service": "Service",
-                "zone": "Zone",
-                "subtotal": "Subtotal",
-                "tax_amount": "Tax Amount",
-                "amount": "Total Amount",
-                "placed_at": "Placed At",
-                "delivered_at": "Delivered At",
-                "created_at": "Created At",
-            },
-            ordered_column=[
-                "id",
-                "tracking_number",
-                "shipstation_shipment_id",
-                "status",
-                "client_id",
-                "client__name",
-                "order_id",
-                "order__code",
-                "recipient",
-                "ship_via",
-                "service",
-                "zone",
-                "amount",
-                "placed_at",
-                "delivered_at",
-                "created_at",
-            ],
-            filename=f"ShipStation Shipments Report {now()}",
-        )
-
-
-# Shipment tracking webhook view
-class ShipStationTrackingWebhookView(View):
-    """
-    Receives tracking status updates from ShipStation.
-
-    ShipStation webhook payload format (v2):
-    {
-        "resource_url": "https://ssapi.shipstation.com/shipments?...",
-        "resource_type": "SHIP_NOTIFY",
-        ...
-    }
-
-    On receiving a webhook:
-    1. Verify the webhook signature (if configured)
-    2. Fetch the actual shipment data from the resource_url
-    3. Find the matching Shipment in our DB (by shipstation_shipment_id or tracking_number)
-    4. Update status + timestamps
-    5. Notify relevant staff
-    """
-
-    def post(self, request, *args, **kwargs):
-        try:
-            # Parse payload
-            try:
-                payload = json.loads(request.body)
-            except json.JSONDecodeError:
-                return JsonResponse({"error": "Invalid JSON"}, status=400)
-
-            resource_url = payload.get("resource_url")
-            resource_type = payload.get("resource_type")
-
-            if not resource_url:
-                return JsonResponse({"error": "Missing resource_url"}, status=400)
-
-            logger.info(
-                f"ShipStation webhook received: type={resource_type}, url={resource_url}"
-            )
-
-            # Fetch the actual shipment data from ShipStation
-            shipment_data = self._fetch_resource(resource_url)
-            if not shipment_data:
-                return JsonResponse({"error": "Failed to fetch resource"}, status=502)
-
-            # Process each shipment in the response
-            shipments = shipment_data.get("shipments", [shipment_data])
-            processed = 0
-
-            for ss_shipment in shipments:
-                try:
-                    self._process_shipment_update(ss_shipment)
-                    processed += 1
-                except Exception as e:
-                    logger.error(f"Error processing shipment update: {e}")
-
-            return JsonResponse({"processed": processed}, status=200)
-
-        except Exception as e:
-            logger.error(f"ShipStation webhook error: {e}")
-            return JsonResponse({"error": "Internal error"}, status=500)
-
-    def _fetch_resource(self, url: str) -> dict | None:
-        """Fetch shipment data from ShipStation resource URL."""
-        api_key = os.getenv("SHIPSTATION_V2_API_KEY")
-        headers = {
-            "Content-Type": "application/json",
-            "api-key": api_key,
-        }
-        try:
-            response = requests.get(url, headers=headers, timeout=15)
-            response.raise_for_status()
-            return response.json()
-        except Exception as e:
-            logger.error(f"Failed to fetch ShipStation resource: {e}")
-            return None
-
-    def _process_shipment_update(self, ss_shipment: dict):
-        """
-        Match ShipStation shipment to our Shipment model and update.
-        """
-        ss_id = str(ss_shipment.get("shipment_id", ""))
-        tracking = ss_shipment.get("tracking_number", "")
-        ss_status = ss_shipment.get("tracking_status", "")
-
-        # Find our shipment
-        shipment = None
-        if ss_id:
-            shipment = Shipment.objects.filter(shipstation_shipment_id=ss_id).first()
-        if not shipment and tracking:
-            shipment = Shipment.objects.filter(tracking_number=tracking).first()
-
-        if not shipment:
-            logger.warning(
-                f"No matching shipment found for SS ID={ss_id}, tracking={tracking}"
-            )
-            return
-
-        # Map ShipStation status to our status
-        new_status = SHIPSTATION_TRACKING_STATUS_MAPPING.get(ss_status)
-        if not new_status:
-            logger.info(f"Unmapped ShipStation status: {ss_status}")
-            return
-
-        old_status = shipment.status
-        if new_status == old_status:
-            return  # No change
-
-        # Update shipment
-        shipment.status = new_status
-        if tracking and not shipment.tracking_number:
-            shipment.tracking_number = tracking
-
-        # Set carrier info
-        carrier = ss_shipment.get("carrier_code", "")
-        if carrier and not shipment.ship_via:
-            shipment.ship_via = carrier
-
-        shipment.save()
-
-        logger.info(
-            f"Shipment {shipment.pk} updated: {old_status} → {new_status} "
-            f"(tracking: {tracking})"
-        )
-
-        # Notify relevant staff
-        self._notify_status_change(shipment, old_status, new_status)
-
-    def _notify_status_change(self, shipment, old_status, new_status):
-        """Create notification for shipment status change."""
-        recipients = User.objects.filter(
-            role__in=[
-                UserRoleChoices.PRODUCTION_LEAD,
-                UserRoleChoices.PROJECT_MANAGER,
-            ],
-            is_active=True,
-        )
-
-        if not recipients.exists():
-            return
-
-        client_name = shipment.client.name if shipment.client else "Unknown"
-        message = (
-            f"Shipment {shipment.tracking_number or shipment.pk} for {client_name} "
-            f"updated: {old_status} → {new_status}"
-        )
-
-        Notification.add_notification(
-            title=f"Shipment Update: {new_status}",
-            message=message,
-            notification_type=NotificationTypeChoices.LOW_STOCK_ALERT,  # reuse; or add SHIPMENT_UPDATE
-            recipients=recipients,
         )
