@@ -2,7 +2,8 @@
 Workload / swimlane computation service — Throttle.
 
 Public surface:
-build_team_swimlane(users, period_start, period_end, sort_by, group_by) -> dict
+  build_team_swimlane(users, period_start, period_end, sort_by, group_by) -> dict
+  summarize_user_workload(user, period_start, period_end) -> dict
 """
 
 from __future__ import annotations
@@ -521,3 +522,62 @@ def build_team_swimlane(
         payload["groups"] = _build_vertical_groups(members)
 
     return payload
+
+
+def summarize_user_workload(user, period_start: date, period_end: date) -> dict:
+    """
+    Single-user load vs capacity for a period.
+
+    Used by WeeklyAgendaService._get_workload_summary (Throttle B9).
+    Reuses the same task fetch and utilisation rules as the swimlane.
+    """
+    weekly = Decimal(str(getattr(user, "weekly_capacity_hours", None) or 32))
+    non_scout = Decimal(str(getattr(user, "non_scout_weekly_hours", None) or 0))
+    capacity = max(weekly - non_scout, Decimal("0"))
+
+    tasks = fetch_tasks_for_users({user.pk}, period_start, period_end).get(user.pk, [])
+    scheduled = [
+        t
+        for t in tasks
+        if (t.due_at or t.start_at)
+        and _task_overlaps_period(t, period_start, period_end)
+    ]
+
+    estimated = Decimal("0")
+    hours_by_day: dict[date, Decimal] = defaultdict(lambda: Decimal("0"))
+    for task in scheduled:
+        hours = _hours_for_utilisation(task)
+        estimated += hours
+        due = _to_date(task.due_at)
+        if due is not None and period_start <= due <= period_end and hours > 0:
+            hours_by_day[due] += hours
+
+    utilization_pct = (
+        (estimated / capacity * Decimal("100")).quantize(Decimal("0.1"))
+        if capacity > 0
+        else Decimal("0")
+    )
+    available = max(capacity - estimated, Decimal("0")).quantize(Decimal("0.1"))
+    over = max(estimated - capacity, Decimal("0")).quantize(Decimal("0.1"))
+
+    heaviest_day = None
+    if hours_by_day:
+        heavy_date, heavy_hours = max(hours_by_day.items(), key=lambda item: item[1])
+        heaviest_day = {
+            "date": heavy_date.isoformat(),
+            "hours": float(heavy_hours.quantize(Decimal("0.1"))),
+        }
+
+    return {
+        "period_start": period_start.isoformat(),
+        "period_end": period_end.isoformat(),
+        "estimated_hours": float(estimated.quantize(Decimal("0.1"))),
+        "capacity_hours": float(capacity.quantize(Decimal("0.1"))),
+        "weekly_capacity_hours": float(weekly.quantize(Decimal("0.1"))),
+        "non_scout_hours": float(non_scout.quantize(Decimal("0.1"))),
+        "utilization_pct": float(utilization_pct),
+        "available_hours": float(available),
+        "over_capacity_hours": float(over),
+        "status": _status_from_pct(utilization_pct),
+        "heaviest_day": heaviest_day,
+    }
