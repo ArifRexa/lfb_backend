@@ -42,14 +42,25 @@ def generate_tasks_for_project(project: Project, model=model):
     except json.JSONDecodeError as e:
         logging.error(f"Failed to decode JSON response from OpenAI: {e}")
         tasks = []
+    from ai_agents.services.estimation import apply_estimation_fields
+
     to_create_tasks = []
     for task in tasks:
-        to_create_tasks.append(
-            Task(
-                name=task["name"],
-                description=task["description"],
-                project=project,
-                is_ai_generated=True,
-            )
+        instance = Task(
+            name=task["name"],
+            description=task["description"],
+            project=project,
+            is_ai_generated=True,
         )
-    return Task.objects.bulk_create(to_create_tasks)
+        # bulk_create bypasses Task.save() — populate estimation fields here (A2).
+        apply_estimation_fields(instance)
+        to_create_tasks.append(instance)
+    created = Task.objects.bulk_create(to_create_tasks)
+    # Post-create bulk_update ensures DB has the values even if the backend
+    # ignored unsaved field state on insert in some Django versions.
+    if created:
+        Task.objects.bulk_update(
+            created,
+            ["task_type", "complexity", "estimated_hours"],
+        )
+    return created

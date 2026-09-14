@@ -529,6 +529,17 @@ class Task(ModelMixin, Timer):
                 self.production_stage_updated_at = timezone.now()
         elif not self.pk and self.production_stage:
             self.production_stage_updated_at = timezone.now()
+
+        # Throttle A2: auto-populate estimation fields on new tasks only.
+        # Null-only — never overwrite human- or caller-supplied values.
+        if self.pk is None:
+            from ai_agents.services.estimation import apply_estimation_fields
+
+            mutated = apply_estimation_fields(self)
+            update_fields = kwargs.get("update_fields")
+            if mutated and update_fields is not None:
+                kwargs["update_fields"] = list(set(update_fields) | set(mutated))
+
         return super().save(*args, **kwargs)
 
 
