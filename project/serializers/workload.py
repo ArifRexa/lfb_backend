@@ -14,6 +14,7 @@ class SwimlaneQuerySerializer(serializers.Serializer):
         default="utilization",
         required=False,
     )
+    include_pipeline = serializers.BooleanField(required=False, default=False)
 
     def validate(self, attrs):
         if attrs["end_date"] < attrs["start_date"]:
