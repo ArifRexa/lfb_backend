@@ -129,10 +129,10 @@ def upsert_restock_items(
             payload = {
                 field: row[field] for field in ITEM_EDITABLE_FIELDS if field in row
             }
-            if "quantity_accepted" not in payload:
-                payload["quantity_accepted"] = int(
-                    payload.get("quantity_suggested") or 0
-                )
+            # if "quantity_accepted" not in payload:
+            #     payload["quantity_accepted"] = int(
+            #         payload.get("quantity_suggested") or 0
+            #     )
             for field, value in payload.items():
                 setattr(item, field, value)
             if product is not None:
@@ -143,9 +143,9 @@ def upsert_restock_items(
                     item.minimum_order_quantity = int(
                         product.minimum_order_quantity or 0
                     )
-            item.ordering = int(
-                row.get("ordering") if row.get("ordering") is not None else index
-            )
+            # item.ordering = int(
+            #     row.get("ordering") if row.get("ordering") is not None else index
+            # )
             to_create.append(item)
         else:
             seen_ids.add(item.pk)
@@ -158,9 +158,9 @@ def upsert_restock_items(
                 or "toast_product_identifier" in row
             ):
                 item.product = product
-            item.ordering = int(
-                row.get("ordering") if row.get("ordering") is not None else index
-            )
+            # item.ordering = int(
+            #     row.get("ordering") if row.get("ordering") is not None else index
+            # )
             to_update.append(item)
         if item.reject_reason is None:
             item.reject_reason = ""
