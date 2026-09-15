@@ -90,10 +90,15 @@ def upsert_restock_items(
     are deleted (their holds go with them via FK cascade). Products are
     resolved within the client's tenant boundary (explicit ``product`` /
     ``product_id`` first, then the Toast identifier). When the suggestion is
-    still open the location-level holds are re-synced per line.
+    still open the location-level holds are re-synced per line. Lines that
+    newly become inactive with ``reject_reason=out_of_stock`` then have their
+    product's on-hand dropped to the remaining reserved floor.
     Returns the ordered list of items.
     """
-    from inventory.services.reservation import sync_restock_item_reservations
+    from inventory.services.reservation import (
+        set_on_hand_to_remaining_reserved,
+        sync_restock_item_reservations,
+    )
 
     if rows is None:
         return list(restock_suggestion.items.order_by("ordering", "id"))
@@ -110,10 +115,15 @@ def upsert_restock_items(
     to_create: list[RestockSuggestionItem] = []
     to_update: list[RestockSuggestionItem] = []
     ordered: list[RestockSuggestionItem] = []
+    newly_oos_product_ids: set[int] = set()
 
     for index, (row, product) in enumerate(zip(rows, resolved_products)):
         raw_id = row.get("id")
         item = existing.get(int(raw_id)) if raw_id not in (None, "") else None
+        was_oos = (
+            item is not None
+            and item.reject_reason == RestockRejectReasonChoices.OUT_OF_STOCK
+        )
         if item is None:
             item = RestockSuggestionItem(restock_suggestion=restock_suggestion)
             payload = {
@@ -156,6 +166,13 @@ def upsert_restock_items(
             item.reject_reason = ""
         if item.is_active is None:
             item.is_active = True
+        if (
+            not was_oos
+            and not item.is_active
+            and item.reject_reason == RestockRejectReasonChoices.OUT_OF_STOCK
+            and item.product_id
+        ):
+            newly_oos_product_ids.add(int(item.product_id))
         ordered.append(item)
 
     removed_ids = set(existing) - seen_ids
@@ -174,6 +191,8 @@ def upsert_restock_items(
         for item in ordered:
             item.restock_suggestion = restock_suggestion
         sync_restock_item_reservations(ordered)
+
+    set_on_hand_to_remaining_reserved(newly_oos_product_ids)
 
     return ordered
 
