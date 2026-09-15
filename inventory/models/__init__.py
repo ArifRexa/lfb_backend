@@ -773,7 +773,7 @@ class InventoryLocation(ModelMixin):
     )
     quantity_available = models.GeneratedField(
         expression=models.F("quantity") - models.F("quantity_reserved"),
-        output_field=models.PositiveIntegerField(),
+        output_field=models.IntegerField(),
         db_persist=True,
     )
     location = models.ForeignKey(

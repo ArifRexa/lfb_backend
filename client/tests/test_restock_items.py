@@ -328,11 +328,13 @@ class NestedSerializerUpsertTests(TestCase):
         self.assertEqual(self.item.quantity_reserved, 0)
         self.assertEqual(other_item.quantity_reserved, 3)
         location = self.product.inventory_locations.get()
-        self.assertEqual(location.quantity, 3)
+        self.assertEqual(location.quantity, 0)
+        self.assertEqual(location.quantity_reserved, 3)
+        self.assertEqual(location.quantity_available, -3)
         self.product.refresh_from_db()
         self.assertEqual(self.product.reserved_quantity, 3)
-        self.assertEqual(self.product.total_quantity, 3)
-        self.assertEqual(self.product.available_quantity, 0)
+        self.assertEqual(self.product.total_quantity, 0)
+        self.assertEqual(self.product.available_quantity, -3)
 
     def test_out_of_stock_reject_does_not_rezero_on_repatch(self):
         self._save_items(

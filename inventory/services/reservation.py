@@ -249,12 +249,11 @@ def recompute_location_counters(
 
 
 @transaction.atomic
-def set_on_hand_to_remaining_reserved(product_ids: Iterable[int]) -> None:
-    """Drop on-hand to each location's remaining reserved (available = 0).
+def set_on_hand_to_zero(product_ids: Iterable[int]) -> None:
+    """Zero on-hand at every location of ``product_ids``.
 
-    Location ``quantity_available`` cannot go negative, so on-hand is floored
-    at ``quantity_reserved`` rather than forced to 0 when other holds remain.
-    No-op when every location is already at that floor.
+    Reservation rows are left alone, so ``quantity_available`` goes negative
+    while holds remain. No-op when nothing is on hand.
     """
     product_ids = {int(pk) for pk in product_ids if pk}
     if not product_ids:
@@ -266,9 +265,8 @@ def set_on_hand_to_remaining_reserved(product_ids: Iterable[int]) -> None:
     )
     to_update = []
     for location in locations:
-        floor = int(location.quantity_reserved or 0)
-        if int(location.quantity or 0) > floor:
-            location.quantity = floor
+        if int(location.quantity or 0) > 0:
+            location.quantity = 0
             to_update.append(location)
     if to_update:
         InventoryLocation.objects.bulk_update(to_update, fields=["quantity"])

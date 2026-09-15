@@ -92,11 +92,11 @@ def upsert_restock_items(
     ``product_id`` first, then the Toast identifier). When the suggestion is
     still open the location-level holds are re-synced per line. Lines that
     newly become inactive with ``reject_reason=out_of_stock`` then have their
-    product's on-hand dropped to the remaining reserved floor.
+    product's on-hand zeroed.
     Returns the ordered list of items.
     """
     from inventory.services.reservation import (
-        set_on_hand_to_remaining_reserved,
+        set_on_hand_to_zero,
         sync_restock_item_reservations,
     )
 
@@ -192,7 +192,7 @@ def upsert_restock_items(
             item.restock_suggestion = restock_suggestion
         sync_restock_item_reservations(ordered)
 
-    set_on_hand_to_remaining_reserved(newly_oos_product_ids)
+    set_on_hand_to_zero(newly_oos_product_ids)
 
     return ordered
 
