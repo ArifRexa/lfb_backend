@@ -50,6 +50,8 @@ class WorkloadViewSet(BaseModelViewSet):
         description=(
             "Returns per-member capacity, utilisation, and scheduled/unscheduled "
             "tasks for the requested date range.\n\n"
+            "**Dates:** `start_date` / `end_date` optional — omit both to use "
+            "the current ISO week (Mon–Sun).\n\n"
             "**Utilisation formula:** `sum(estimated_hours) ÷ effective_period_capacity`\n\n"
             "**Status bands:**\n"
             "- `under` — < 60 %\n"
