@@ -7,7 +7,17 @@ from typing import Any
 from django.contrib.contenttypes.fields import GenericRelation
 from django.contrib.postgres.fields import ArrayField
 from django.db import models, transaction
-from django.db.models import F, IntegerField, OuterRef, Prefetch, Subquery, Sum, Value
+from django.db.models import (
+    Case,
+    F,
+    IntegerField,
+    OuterRef,
+    Prefetch,
+    Subquery,
+    Sum,
+    Value,
+    When,
+)
 from django.db.models.functions import Cast, Coalesce, Concat, NullIf
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
@@ -31,6 +41,8 @@ from inventory.constants import (
     ReservationKindChoices,
     ReservationStatusChoices,
     shirt_size_order_case,
+    shirt_size_order_whens,
+    shirt_size_stripped_name,
 )
 from inventory.models import InventoryReservation, Product
 from learning.models import NameModelMixin
@@ -1214,8 +1226,27 @@ class RestockSuggestionQuerySet(ModelQuerySet):
                 "items",
                 queryset=RestockSuggestionItem.objects.with_quantity_reserved()
                 .select_related("product")
-                .alias(size_rank=shirt_size_order_case("product__parent__name"))
-                .order_by("restock_suggestion_id", "size_rank", "id"),
+                .alias(
+                    _name=Case(
+                        When(
+                            product__display_name=Value(""),
+                            then=F("product__name"),
+                        ),
+                        default=F("product__display_name"),
+                    ),
+                )
+                .alias(
+                    _sort_name=shirt_size_stripped_name("_name"),
+                    size_rank=Case(
+                        *shirt_size_order_whens("_name", match_suffix=True),
+                        *shirt_size_order_whens("product__parent__name"),
+                        default=Value(100),
+                        output_field=IntegerField(),
+                    ),
+                )
+                .order_by(
+                    "product__parent__parent__category", "_sort_name", "size_rank"
+                ),
             )
         )
 
