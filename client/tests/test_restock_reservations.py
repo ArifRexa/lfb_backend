@@ -634,8 +634,11 @@ class RefreshRestockSuggestionItemsTests(TestCase):
         self.product.refresh_from_db()
         self.assertEqual(other_item.quantity_reserved, 6)
         self.assertTrue(_active_rows(restock_suggestion_item=other_item).exists())
-        self.assertEqual(self.item.quantity_reserved, 10)
-        self.assertEqual(self.product.reserved_quantity, 16)
+        # The other suggestion is unapproved, so its 6 sold is outstanding
+        # deficit here: 10 + 6 requested, capped at the 14 left after its hold.
+        self.assertEqual(self.item.quantity_suggested, 14)
+        self.assertEqual(self.item.quantity_reserved, 14)
+        self.assertEqual(self.product.reserved_quantity, 20)
 
     def test_refresh_deletes_unmatched_lines(self):
         unmatched = RestockSuggestionItem.objects.create(
@@ -705,6 +708,65 @@ class RefreshRestockSuggestionItemsTests(TestCase):
         self.assertEqual(self.item.quantity_suggested, 0)
         self.assertEqual(self.item.quantity_reserved, 0)
         self.assertEqual(self.product.reserved_quantity, 0)
+
+    def _approved_suggestion_for_product(self, *, sold, accepted):
+        """Approved suggestion for the same product, without holds."""
+        approved = _make_suggestion(self.client_user)
+        item = _make_item(approved, self.product, suggested=sold, accepted=accepted)
+        RestockSuggestion.objects.filter(pk=approved.pk).update(
+            status=RestockSuggestionStatusChoices.APPROVED
+        )
+        return item
+
+    def test_positive_deficit_is_added_to_suggested_quantity(self):
+        self._approved_suggestion_for_product(sold=8, accepted=3)
+
+        refresh_restock_suggestion_items(self.suggestion)
+
+        self.item.refresh_from_db()
+        self.product.refresh_from_db()
+        # 10 sold on this line plus the 5 approved short on the other one.
+        self.assertTrue(self.item.is_active)
+        self.assertEqual(self.item.quantity_suggested, 15)
+        self.assertEqual(self.item.quantity_accepted, 15)
+        self.assertEqual(self.item.quantity_reserved, 15)
+        self.assertEqual(self.product.reserved_quantity, 15)
+
+    def test_negative_deficit_rejects_line_as_overstock(self):
+        self._approved_suggestion_for_product(sold=2, accepted=9)
+
+        refresh_restock_suggestion_items(self.suggestion)
+
+        self.item.refresh_from_db()
+        self.product.refresh_from_db()
+        self.assertFalse(self.item.is_active)
+        self.assertEqual(self.item.reject_reason, RestockRejectReasonChoices.OVERSTOCK)
+        self.assertEqual(self.item.quantity_suggested, 0)
+        self.assertEqual(self.item.quantity_accepted, 0)
+        self.assertEqual(self.item.quantity_reserved, 0)
+        self.assertEqual(self.product.reserved_quantity, 0)
+
+    def test_overstock_line_revives_when_deficit_turns_positive(self):
+        approved_item = self._approved_suggestion_for_product(sold=2, accepted=9)
+
+        refresh_restock_suggestion_items(self.suggestion)
+        self.item.refresh_from_db()
+        self.assertEqual(self.item.reject_reason, RestockRejectReasonChoices.OVERSTOCK)
+
+        RestockSuggestionItem.objects.filter(pk=approved_item.pk).update(
+            quantity_accepted=0
+        )
+        self.suggestion.refresh_from_db()
+        refresh_restock_suggestion_items(self.suggestion)
+
+        self.item.refresh_from_db()
+        self.product.refresh_from_db()
+        self.assertTrue(self.item.is_active)
+        self.assertEqual(self.item.reject_reason, "")
+        self.assertEqual(self.item.quantity_suggested, 12)
+        self.assertEqual(self.item.quantity_accepted, 12)
+        self.assertEqual(self.item.quantity_reserved, 12)
+        self.assertEqual(self.product.reserved_quantity, 12)
 
 
 class RefreshRestockSuggestionApiTests(APITestCase):

@@ -50,6 +50,15 @@ ACTIVE_RESTOCK_STATUSES = {
     RestockSuggestionStatusChoices.CLIENT_APPROVED,
 }
 
+# Reasons a refresh may recompute: both come from stock / deficit numbers, so a
+# rejected line can come back when those numbers change. Reasons decided by a
+# person or by the catalog (client_rejected, lfb_rejected, discontinued,
+# not_in_scout) are left alone.
+REFRESHABLE_REJECT_REASONS = {
+    RestockRejectReasonChoices.OUT_OF_STOCK,
+    RestockRejectReasonChoices.OVERSTOCK,
+}
+
 
 ITEM_EDITABLE_FIELDS = (
     "toast_product_identifier",
@@ -655,6 +664,7 @@ def _inventory_map_for_items(items: list[RestockSuggestionItem]) -> dict[int, di
             "minimum_order_quantity": product.minimum_order_quantity,
             "in_hands_quantity": int(product.in_hands_quantity or 0),
             "reserved_quantity": int(product.reserved_quantity or 0),
+            "is_active": product.is_active,
         }
         for product in products
     }
@@ -668,8 +678,16 @@ def refresh_restock_suggestion_items(restock_suggestion: RestockSuggestion):
     reservation does not mask a stock drop, then reapplies
     ``_build_suggestion_quantity`` against current on-hand and re-reserves.
     Other suggestions' holds stay in place and still reduce available stock.
+
+    The outstanding deficit from the client's other suggestions is added back on
+    top of ``quantity_sold``, exactly as at creation time, so a line that was
+    approved short before is topped up here too.
     """
-    from client.services.hattie_b import _build_suggestion_quantity
+    from client.services.hattie_b import (
+        _build_suggestion_quantity,
+        get_deficit_quantity_df_for_client,
+        get_deficit_quantity_for_item,
+    )
     from inventory.services.reservation import (
         release_for_restock_suggestion,
         sync_restock_item_reservations,
@@ -705,29 +723,38 @@ def refresh_restock_suggestion_items(restock_suggestion: RestockSuggestion):
         return items
 
     inventory = _inventory_map_for_items(items)
+    deficit_df = get_deficit_quantity_df_for_client(
+        restock_suggestion.client_id,
+        exclude_restock_suggestion_id=restock_suggestion.pk,
+    )
 
     for item in items:
         if item.reject_reason == RestockRejectReasonChoices.CLIENT_REJECTED:
             continue
-        if (
-            not item.is_active
-            and item.reject_reason != RestockRejectReasonChoices.OUT_OF_STOCK
-        ):
+        if not item.is_active and item.reject_reason not in REFRESHABLE_REJECT_REASONS:
             continue
 
         inventory_product = inventory.get(item.product_id) or {}
-        quantity_suggested, _quantity_reserved = _build_suggestion_quantity(
+        quantity_deficit = get_deficit_quantity_for_item(
+            deficit_df, restock_suggestion.client_id, item.product_id
+        )
+        (
+            quantity_suggested,
+            _quantity_reserved,
+            reject_reason,
+        ) = _build_suggestion_quantity(
             inventory_product,
             int(item.quantity_sold or 0),
+            quantity_deficit,
         )
 
-        if quantity_suggested is None:
+        if reject_reason:
             item.is_active = False
             item.quantity_suggested = 0
             item.quantity_accepted = 0
-            item.reject_reason = RestockRejectReasonChoices.OUT_OF_STOCK
+            item.reject_reason = reject_reason
         else:
-            if item.reject_reason == RestockRejectReasonChoices.OUT_OF_STOCK:
+            if item.reject_reason in REFRESHABLE_REJECT_REASONS:
                 item.is_active = True
                 item.reject_reason = ""
             item.quantity_suggested = quantity_suggested
