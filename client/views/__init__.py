@@ -7,6 +7,7 @@ from client.views.main import (
     OrderViewSet,
 )
 from client.views.others import ClientShopRoleViewSet
+from client.views.product_substitute import ProductSubstituteViewSet
 from client.views.shipment import ShipmentViewSet, ShippingReportViewSet
 
 __all__ = [
@@ -17,6 +18,7 @@ __all__ = [
     "CompanyViewSet",
     "OrderItemViewSet",
     "OrderViewSet",
+    "ProductSubstituteViewSet",
     "ShipmentViewSet",
     "ShippingReportViewSet",
 ]

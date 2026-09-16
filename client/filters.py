@@ -8,6 +8,7 @@ from client.models import (
     Company,
     Order,
     OrderItem,
+    ProductSubstitute,
     RestockSuggestion,
     RestockSuggestionItem,
     Shipment,
@@ -115,6 +116,24 @@ class RestockSuggestionItemFilterSet(BaseModelFilterSet):
             "reject_reason",
             "status",
             "client",
+        ]
+
+
+class ProductSubstituteFilterSet(BaseModelFilterSet):
+    product = filters.BaseCSVFilter(field_name="product", lookup_expr="in")
+    substitute = filters.BaseCSVFilter(field_name="substitute", lookup_expr="in")
+    is_active = filters.BooleanFilter()
+    client = filters.NumberFilter(field_name="product__client")
+    company = filters.NumberFilter(field_name="product__company")
+
+    class Meta:
+        model = ProductSubstitute
+        fields = [
+            "product",
+            "substitute",
+            "is_active",
+            "client",
+            "company",
         ]
 
 

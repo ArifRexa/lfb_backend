@@ -1492,3 +1492,17 @@ class RestockSuggestionItem(ModelMixin):
         if not self.is_active:
             return 0
         return int(self.quantity_accepted or 0)
+
+
+class ProductSubstitute(ModelMixin):
+    product = models.ForeignKey(
+        Product, on_delete=models.CASCADE, related_name="substitutes"
+    )
+    substitute = models.ForeignKey(
+        Product, on_delete=models.CASCADE, related_name="substitute_for"
+    )
+    ordering = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        unique_together = ("product", "substitute")
+        ordering = ["ordering", "id"]

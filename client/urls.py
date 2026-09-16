@@ -9,6 +9,7 @@ from client.views import (
     CompanyViewSet,
     OrderItemViewSet,
     OrderViewSet,
+    ProductSubstituteViewSet,
     ShipmentViewSet,
     ShippingReportViewSet,
 )
@@ -46,6 +47,11 @@ router.register(
     r"restock-suggestion-items",
     RestockSuggestionItemViewSet,
     basename="restock-suggestion-item",
+)
+router.register(
+    r"product-substitutes",
+    ProductSubstituteViewSet,
+    basename="product-substitute",
 )
 router.register(
     r"additional-store-info",
