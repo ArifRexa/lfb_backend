@@ -26,7 +26,11 @@ from app.utils.pagination import (
     StandardPagination,
 )
 from app.utils.views import BaseModelViewSet, ExportMixin
-from inventory.constants import shirt_size_order_case
+from inventory.constants import (
+    shirt_size_order_case,
+    shirt_size_order_whens,
+    shirt_size_stripped_name,
+)
 from inventory.filters import (
     FinishedProductFilterSet,
     InventoryLocationFilterSet,
@@ -886,21 +890,30 @@ class ShopifyInventoryWebhookView(APIView):
         return get_access_token(store_code)
 
 
-class FinishedProductViewSet(BaseModelViewSet, ExportMixin):
-    serializer_class = FinishedProductSerializer
-    queryset = FinishedProduct.objects.prefetch_related("inventory_locations").alias(
+def _alias_finished_product_ordering(qs):
+    return qs.alias(
         _name=Case(
             When(display_name=Value(""), then=F("name")),
             default=F("display_name"),
         ),
+    ).alias(
+        _sort_name=shirt_size_stripped_name("_name"),
+        size_rank=Case(
+            *shirt_size_order_whens("_name", match_suffix=True),
+            *shirt_size_order_whens("parent__name"),
+            default=Value(100),
+            output_field=IntegerField(),
+        ),
+    )
+
+
+class FinishedProductViewSet(BaseModelViewSet, ExportMixin):
+    serializer_class = FinishedProductSerializer
+    queryset = _alias_finished_product_ordering(
+        FinishedProduct.objects.prefetch_related("inventory_locations")
     )
     action_querysets = {
-        "list": FinishedProduct.objects.alias(
-            _name=Case(
-                When(display_name=Value(""), then=F("name")),
-                default=F("display_name"),
-            ),
-        ).only(
+        "list": _alias_finished_product_ordering(FinishedProduct.objects).only(
             "id",
             "name",
             "display_name",
@@ -923,17 +936,20 @@ class FinishedProductViewSet(BaseModelViewSet, ExportMixin):
     action_serializers = {
         "list": ListFinishedProductSerializer,
     }
-    ordering = ["_name"]
+    ordering = [
+        "_sort_name",
+        "size_rank",
+    ]
     filterset_class = FinishedProductFilterSet
     search_fields = [
-        "name",
+        "_name",
         "sku",
         "id",
-        "display_name",
         "additional_info__toast_product_identifier",
     ]
     ordering_fields = [
         "_name",
+        "_sort_name",
         "unit_cost",
         "unit_price",
         "created_at",
@@ -944,7 +960,7 @@ class FinishedProductViewSet(BaseModelViewSet, ExportMixin):
         "client",
     ]
     ordering_field_map = {
-        "name": "_name",
+        "name": "_sort_name",
         "client": "client__name",
         "company": "company__name",
     }
