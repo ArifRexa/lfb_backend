@@ -401,6 +401,7 @@ def _enrich_parent_object(app_label: str, model: str, obj) -> dict:
                 "title": getattr(obj, "title", None),
                 "status": obj.status,
                 "client": _user_mini(client),
+                "assigned_pm": _user_mini(obj.assigned_pm),
                 "created_at": obj.created_at.isoformat() if getattr(obj, "created_at", None) else None,
             }
 

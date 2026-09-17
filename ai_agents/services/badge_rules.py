@@ -44,6 +44,7 @@ from django.contrib.contenttypes.models import ContentType
 from django.db import transaction
 from django.utils import timezone
 
+from project.constants import OpportunityStatusChoices
 from user.constants import UserRoleChoices
 
 logger = logging.getLogger(__name__)
@@ -2430,9 +2431,34 @@ BADGE_RULES = {
     ],
 
     # ===========================================================
-    # project.Opportunity — P1: Stale Opportunity (tiered 14 / 30 / 45 days)
+    # project.Opportunity — B13 intake routing + P1 stale opportunities
     # ===========================================================
     "opportunity": [
+        {
+            "rule_key": "opportunity_pm_intake",
+            "spec_id": "B13",
+            "badge_type": "info",
+            "description": "New opportunity — review the brief and prepare a task plan",
+            "description_fn": lambda obj: (
+                f"New opportunity: {obj.title}. Review the brief and prepare a task plan."
+            ),
+            "check": lambda obj: (
+                obj.is_active
+                and obj.status == OpportunityStatusChoices.NEW
+                and obj.assigned_pm_id is not None
+            ),
+            "owner_role": "assigned_pm",
+            "timing": "real-time",
+            "options": [
+                {
+                    "key": "mark_reviewed",
+                    "label": "Mark reviewed",
+                    "handler": "mark_reviewed",
+                    "manual_dismiss": True,
+                    "args_schema": [],
+                },
+            ],
+        },
         {
             "rule_key": "p1_stale_opp_14d",
             "spec_id": "P1 (nudge)",
@@ -3551,6 +3577,9 @@ class BadgeRulesEngine:
         assignees rather than a UserRoleChoices row, so spec entries like
         "Routes to: Assignee, Jana" can be encoded as
         ``["assignee", "production_manager"]``.
+
+        ``"assigned_pm"`` resolves only to the opportunity's active PM,
+        with no role-based fallback.
         """
         if isinstance(role_spec, str):
             role_keys = [role_spec]
@@ -3560,7 +3589,10 @@ class BadgeRulesEngine:
         seen_ids = set()
         ordered = []
         for key in role_keys:
-            if key == "assignee":
+            if key == "assigned_pm":
+                pm = getattr(obj, "assigned_pm", None)
+                candidates = [pm] if pm is not None and pm.is_active else []
+            elif key == "assignee":
                 candidates = self._resolve_assignees(obj)
             else:
                 candidates = self._resolve_owners_for_role(key, obj)
