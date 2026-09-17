@@ -336,6 +336,8 @@ class ProjectProposalStatusChoices(models.TextChoices):
 
 class OpportunityTypeChoices(models.TextChoices):
     MERCHANDISE = "merchandise", "Merchandise"
+    RESTOCK = "restock", "Restock"
+    PRODUCTION = "production", "Production"
     DESIGN = "design", "Design"
     PRINT = "print", "Print"
     BRANDING = "branding", "Branding"
