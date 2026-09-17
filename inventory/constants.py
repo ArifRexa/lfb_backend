@@ -3,21 +3,6 @@ from django.db.models import Case, CharField, F, Func, IntegerField, Value, When
 from django.db.models.functions import Trim
 
 
-class MovementTypeChoices(models.TextChoices):
-    ADJUSTMENT = "adjustment", "Adjustment"
-    SHIPMENT_IN = "shipment_in", "Received Shipment"
-    SHIPMENT_OUT = "shipment_out", "Sent Shipment"
-
-
-class SourceChoices(models.TextChoices):
-    SHOPIFY = "shopify", "Shopify"
-    EMAIL = "email", "Email"
-    FORM = "form", "Form"
-    SYSTEM = "system", "System"
-    OTHER = "other", "Other"
-    MANUAL = "manual", "Manual"
-
-
 class VariantTypeChoices(models.TextChoices):
     FINISHED = "finished", "Finished"
 

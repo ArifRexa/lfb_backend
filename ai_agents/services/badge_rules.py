@@ -624,23 +624,8 @@ def _shipment_pending_stale(shipment) -> bool:
 
 
 def _shipment_delivered_no_inventory(shipment) -> bool:
-    """SHP-008: delivered but no StockMovement for any of its items."""
-    if shipment.status != "delivered":
-        return False
-    items = list(shipment.items.all()) if hasattr(shipment, "items") else []
-    if not items:
-        return False
-    try:
-        from inventory.models import StockMovement
-        ct = ContentType.objects.get_for_model(shipment)
-        return not StockMovement.objects.filter(
-            note__icontains=f"shipment={shipment.pk}"
-        ).exists() and not StockMovement.objects.filter(
-            performed_at__gte=shipment.delivered_at,
-            product__in=[i.product_id for i in items if i.product_id],
-        ).exists()
-    except Exception:
-        return False
+    """SHP-008: retired — there is no stock-movement ledger to observe."""
+    return False
 
 
 # --- Inventory Product helpers ---------------------------------------------
@@ -3191,7 +3176,7 @@ RULE_METADATA: dict[str, tuple[str, str]] = {
     ),
     "shp_008": (
         "shipment_management",
-        "Delivered but inventory wasn't decremented — record StockMovement entries for each shipped item.",
+        "Delivered but inventory wasn't decremented — receive the PO items so on-hand matches.",
     ),
     "xobj_003": (
         "purchase_order_management",

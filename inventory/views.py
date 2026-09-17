@@ -38,7 +38,6 @@ from inventory.filters import (
     ProductFilterSet,
     ProductVariantFilterSet,
     ShopifyLocationFilterSet,
-    StockMovementFilterSet,
 )
 from inventory.integration.shopify import (
     fetch_product_for_inventory_item,
@@ -54,7 +53,6 @@ from inventory.models import (
     Location,
     Product,
     ShopifyLocation,
-    StockMovement,
 )
 from inventory.serializers import (
     FinishedProductSerializer,
@@ -69,7 +67,6 @@ from inventory.serializers import (
     ProductVariantSerializer,
     ShopifyLocationSerializer,
     ShopifyLocationSyncSerializer,
-    StockMovementSerializer,
 )
 from purchase_order.integrations.ssactivewear import (
     get_product_info_from_url as get_sns_product_info_from_url,
@@ -119,7 +116,6 @@ class ProductViewSet(BaseModelViewSet):
         "variants__variants__sku",
     ]
     action_serializers = {
-        "cr_stock_movements": StockMovementSerializer,
         "list": ListProductSerializer,
         "list_mini": ListProductSerializer,
         "list_variants": ProductVariantSerializer,
@@ -728,15 +724,6 @@ class InventoryLocationViewSet(BaseModelViewSet):
         ]
         cache.set(cache_key, locations, timeout=300)
         return Response(locations)
-
-
-class StockMovementViewSet(BaseModelViewSet):
-    serializer_class = StockMovementSerializer
-    queryset = StockMovement.objects.select_related(
-        "product", "product__parent", "staff"
-    ).all()
-    http_method_names = ["get", "post"]
-    filterset_class = StockMovementFilterSet
 
 
 class InventoryReservationViewSet(BaseModelViewSet):

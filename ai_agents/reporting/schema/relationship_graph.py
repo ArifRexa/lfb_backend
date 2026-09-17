@@ -49,10 +49,8 @@ SCHEMA_RELATIONSHIP_GRAPH: dict[str, list[str]] = {
     "inventory_product": [
         "user_user",
         "purchase_order_vendor",
-        "inventory_stockmovement",
         "inventory_inventorylocation",
     ],
-    "inventory_stockmovement": ["inventory_product", "user_user"],
     "inventory_inventorylocation": ["inventory_product"],
     "user_user": [
         "project_project",
@@ -61,7 +59,6 @@ SCHEMA_RELATIONSHIP_GRAPH: dict[str, list[str]] = {
         "client_order",
         "billing_bill",
         "inventory_product",
-        "inventory_stockmovement",
     ],
 }
 

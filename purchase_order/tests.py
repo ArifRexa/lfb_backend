@@ -39,7 +39,7 @@ from purchase_order.services.followup_learning import (
     get_draft_template,
     generate_adaptive_draft,
 )
-from inventory.models import Product
+from inventory.models import InventoryLocation, Location, Product
 from user.models import User
 from user.constants import UserRoleChoices
 from project.models import Project, Task
@@ -774,3 +774,64 @@ class BlindShippingBadgeTests(TestCase):
         ).first()
         self.assertIsNotNone(second_badge)
         self.assertNotEqual(second_badge.pk, first_badge.pk)
+
+
+class ReceiveShipmentStockTests(TestCase):
+    """Receiving a PO shipment writes on-hand via add_on_hand."""
+
+    def setUp(self):
+        self.staff = User.objects.create(
+            username="receive-staff@example.com",
+            email="receive-staff@example.com",
+            name="Receive Staff",
+            role=UserRoleChoices.PRODUCTION_LEAD,
+            password="test-pass",
+        )
+        self.vendor = Vendor.objects.create(name="Receive Vendor")
+        self.product = Product.objects.create(name="Received Widget")
+        self.project = Project.objects.create(name="Receive Project")
+        self.client_order = ClientOrder.objects.create(project=self.project)
+        self.client_order_item = ClientOrderItem.objects.create(
+            order=self.client_order,
+            product=self.product,
+            quantity=10,
+        )
+        self.location = Location.objects.create(name="Receive Dock")
+        self.order = Order.objects.create(
+            vendor=self.vendor,
+            order_date=timezone.now().date(),
+            status=OrderStatusChoices.IN_TRANSIT,
+        )
+        self.order_item = OrderItem.objects.create(
+            order=self.order,
+            product=self.product,
+            quantity=10,
+            received_quantity=0,
+            client_order_item=self.client_order_item,
+        )
+
+    def test_receive_shipment_adds_on_hand_and_received_quantity(self):
+        from purchase_order.serializers.order import OrderReceiveShipmentSerializer
+
+        serializer = OrderReceiveShipmentSerializer(
+            data={
+                "staff": self.staff.pk,
+                "purchase_order": self.order.pk,
+                "receipts": [
+                    {
+                        "product": self.product.pk,
+                        "location": self.location.pk,
+                        "quantity": 4,
+                    }
+                ],
+            }
+        )
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+
+        self.order_item.refresh_from_db()
+        self.assertEqual(self.order_item.received_quantity, 4)
+        row = InventoryLocation.objects.get(
+            product=self.product, location=self.location
+        )
+        self.assertEqual(row.quantity, 4)

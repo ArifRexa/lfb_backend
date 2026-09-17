@@ -298,8 +298,8 @@ class ShopifyInventoryService:
         """Push the given pairs after the current transaction commits.
 
         Pushes scheduled inside the same transaction are merged into a single
-        callback, so e.g. a StockMovement that updates one row and deletes
-        another results in one Shopify call per store.
+        callback, so e.g. location writes that update one row and delete
+        another result in one Shopify call per store.
         """
         frozen = {
             (product_id, shopify_location_id)

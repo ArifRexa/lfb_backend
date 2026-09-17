@@ -30,8 +30,7 @@ This module manages procurement-side purchase orders (POs), vendor catalog/servi
   - On status change, if a method `on_status_<status>` exists, it is executed after save.
   - Currently implemented hook: `on_status_placed()` resolves and calls vendor integration function from `vendor.path_place_order`.
 - Receiving shipments:
-  - `receive_shipment` action processes stock movement payload and updates `OrderItem.received_quantity`.
-  - Uses inventory stock movements with `movement_type=SHIPMENT_IN` and bulk updates order items.
+  - `receive_shipment` action applies per-location receipts (`add_on_hand`) and updates `OrderItem.received_quantity`.
 - Invoice workflows:
   - `extract-invoice/` endpoint returns structured invoice JSON from PDF.
   - `orders/extract-and-match-invoice/` extracts invoice, finds PO, matches invoice lines to PO items/services, and returns nested order data with match metadata.
@@ -52,8 +51,8 @@ Order endpoints (`OrderViewSet`):
 - `GET /orders/`, `POST /orders/`, `GET /orders/{id}/`, `PATCH/PUT /orders/{id}/`, `DELETE /orders/{id}/`
   - CRUD for PO headers + nested `items` and `vendor_services`.
 - `POST /orders/receive-shipment/`
-  - Expects `purchase_order`, `staff`, and `stock_movements`.
-  - Creates stock movement records and increments matching `OrderItem.received_quantity`.
+  - Expects `purchase_order`, `staff`, and `receipts` (`product`, `location`, `quantity`).
+  - Increments on-hand at each location and matching `OrderItem.received_quantity`.
 - `GET /orders/generate-code/`
   - Returns next sequential PO code (`max(code) + 1`).
 - `GET /orders/prepopulate/?task_id=<id>`

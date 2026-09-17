@@ -8,8 +8,8 @@ from app.utils.serializers import BaseModelSerializer
 from client.serializers import (
     OrderItemSerializer as ClientOrderItemSerializer,
 )
-from inventory.constants import MovementTypeChoices
-from inventory.models import StockMovement
+from inventory.models import Location, Product
+from inventory.services.locations import add_on_hand
 from inventory.services.reservation import sync_incoming_for_po_items
 from project.serializers.project import ProjectMiniSerializer
 from purchase_order.constants import OrderStatusChoices
@@ -241,45 +241,30 @@ class OrderSerializer(BaseModelSerializer):
         return instance
 
 
+class LocationReceiptSerializer(serializers.Serializer):
+    product = serializers.PrimaryKeyRelatedField(queryset=Product.objects.all())
+    location = serializers.PrimaryKeyRelatedField(queryset=Location.objects.all())
+    quantity = serializers.IntegerField()
+
+
 class OrderReceiveShipmentSerializer(serializers.Serializer):
     staff = serializers.PrimaryKeyRelatedField(queryset=User.objects.all())
     purchase_order = serializers.PrimaryKeyRelatedField(queryset=Order.objects.all())
-
-    def get_fields(self):
-        fields = super().get_fields()
-        from inventory.serializers import StockMovementSerializer
-
-        fields["stock_movements"] = StockMovementSerializer(many=True)
-        return fields
+    receipts = LocationReceiptSerializer(many=True)
 
     @django.db.transaction.atomic
     def create(self, validated_data: Any) -> Any:
-        from inventory.serializers import StockMovementSerializer
-
-        to_create_stock_movements: list[StockMovement] = []
-        stock_movements_data = validated_data.pop("stock_movements", [])
+        receipts = validated_data.pop("receipts", [])
         purchase_order = validated_data.get("purchase_order")
         product_deltas: dict[int, int] = {}
 
-        for movement_data in stock_movements_data:
-            product = movement_data.get("product")
-            if product:
-                product_id = product.id
-                product_deltas[product_id] = product_deltas.get(product_id, 0) + (
-                    movement_data.get("quantity_delta") or 0
-                )
-            movement_data.update(
-                {
-                    "staff": movement_data.get("staff", validated_data.get("staff")),
-                    "movement_type": MovementTypeChoices.SHIPMENT_IN,
-                }
-            )
-            stock_movement_instance = (
-                StockMovementSerializer().get_stock_movement_instance(
-                    validated_data=movement_data
-                )
-            )
-            to_create_stock_movements.append(stock_movement_instance)
+        for receipt in receipts:
+            product = receipt["product"]
+            qty = int(receipt.get("quantity") or 0)
+            if qty <= 0:
+                continue
+            product_deltas[product.id] = product_deltas.get(product.id, 0) + qty
+            add_on_hand(product, receipt["location"], qty)
 
         if purchase_order and product_deltas:
             to_update_items: list[OrderItem] = []
@@ -296,7 +281,6 @@ class OrderReceiveShipmentSerializer(serializers.Serializer):
                     to_update_items, fields=["received_quantity", "updated_at"]
                 )
                 sync_incoming_for_po_items(to_update_items)
-        StockMovement.objects.bulk_create(to_create_stock_movements)
         if purchase_order:
             is_fully_received = not OrderItem.objects.filter(
                 order=purchase_order, received_quantity__lt=F("quantity")

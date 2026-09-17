@@ -136,17 +136,6 @@ _EXAMPLE_QUERIES: dict[str, str] = {
         "HAVING COALESCE(SUM(il.quantity), 0) < p.alert_on_quantity "
         "ORDER BY current_stock ASC"
     ),
-    # inventory_stockmovement: use performed_at for date filtering (NOT created_at)
-    # movement_type: adjustment, shipment_in, shipment_out
-    # quantity_delta: positive=stock added, negative=stock removed
-    "inventory_stockmovement": (
-        "SELECT p.name AS product, sm.movement_type, "
-        "SUM(sm.quantity_delta) AS net_quantity_change "
-        "FROM inventory_stockmovement sm "
-        "JOIN inventory_product p ON p.id = sm.product_id "
-        "WHERE sm.performed_at >= '2026-05-01' "
-        "GROUP BY p.name, sm.movement_type"
-    ),
     # inventory_inventorylocation: quantity = current stock at that location
     "inventory_inventorylocation": (
         "SELECT p.name AS product, SUM(il.quantity) AS total_stock "

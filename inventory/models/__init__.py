@@ -1,8 +1,7 @@
 from __future__ import annotations
 
 import logging
-import warnings
-from typing import Collection, Iterable
+from typing import Iterable
 
 from django.contrib.postgres.fields import ArrayField
 from django.db import models, transaction
@@ -20,17 +19,14 @@ from django.db.models import (
 )
 from django.db.models.functions import Coalesce
 from django.db.transaction import atomic
-from django.utils import timezone
 from pydantic import ValidationError as PydanticValidationError
 from rest_framework.exceptions import ValidationError
 
 from app.utils.fields import SchemaField
 from app.utils.mixins.models import ModelManager, ModelMixin, ModelQuerySet
 from inventory.constants import (
-    MovementTypeChoices,
     ReservationKindChoices,
     ReservationStatusChoices,
-    SourceChoices,
     VariantTypeChoices,
 )
 from inventory.integration.shopify import (
@@ -189,38 +185,6 @@ class ProductModelManager(ModelManager):
 
     def with_parent_list_annotations(self):
         return self.get_queryset().with_parent_list_annotations()
-
-    # def bulk_create(self, objs: Iterable[Product], *args, **kwargs) -> list:
-    #     to_create_stock_movements = []
-    #     for obj in objs:
-    #         if stock_movement := obj.build_stock_movement():
-    #             to_create_stock_movements.append(stock_movement)
-    #     products = super().bulk_create(objs, *args, **kwargs)
-    #     StockMovement.objects.bulk_create(to_create_stock_movements)
-    #     return products
-
-
-class StockMovementManager(ModelManager):
-    @atomic
-    def bulk_create(self, objs: Iterable[StockMovement], *args, **kwargs) -> list:
-        to_create_inventory_changes = []
-        to_update_inventory_changes = []
-        to_update_products = []
-        for obj in objs:
-            obj.clean()
-            obj.product.quantity = obj.quantity_after
-            to_update_products.append(obj.product)
-            (
-                to_create_inventory_changes,
-                to_update_inventory_changes,
-                to_delete_inventory_locations,
-            ) = obj.get_location_adjustment_entities()
-        created_items = super().bulk_create(objs, *args, **kwargs)
-        InventoryLocation.objects.bulk_create(to_create_inventory_changes)
-        InventoryLocation.objects.bulk_update(
-            to_update_inventory_changes, fields=["quantity"]
-        )
-        return created_items
 
 
 class InventoryLocationManager(ModelManager):
@@ -512,16 +476,6 @@ class Product(ModelMixin):
     def save(self, *args, **kwargs):
         self._validate_additional_info()
         instance = super().save(*args, **kwargs)
-        # fire low stock alerts only when the quantity actually dropped and is now at/below the alert threshold
-        # if (
-        #     self._old_quantity is not None
-        #     and self.alert_on_quantity is not None
-        #     and self.quantity < self._old_quantity
-        #     and self.quantity <= self.alert_on_quantity
-        # ):
-        #     self._handle_low_stock_alert()
-        # if stock_movement := self.build_stock_movement():
-        #     stock_movement.save(update_product=False)
         return instance
 
     # def delete(self, *args, **kwargs):
@@ -660,35 +614,6 @@ class Product(ModelMixin):
                 notification_type=NotificationTypeChoices.LOW_STOCK_ALERT,
                 content_object=self,
                 recipients=managers,
-            )
-
-    def build_stock_movement(
-        self,
-        movement_type: MovementTypeChoices = MovementTypeChoices.ADJUSTMENT,
-        performed_at=timezone.now(),
-        source: SourceChoices = SourceChoices.SYSTEM,
-        quantity_delta: int | None = None,
-        note="",
-        staff=None,
-    ):
-        warnings.warn("use StockMovement with InventoryLocation")
-        old_quantity = 0 if self._old_quantity is None else self._old_quantity
-        if quantity_delta is not None:
-            quantity_after = old_quantity + quantity_delta
-        else:
-            quantity_delta = self.quantity - old_quantity
-            quantity_after = self.quantity
-        if quantity_after != old_quantity:
-            return StockMovement(
-                product=self,
-                quantity_before=old_quantity,
-                quantity_after=quantity_after,
-                quantity_delta=quantity_delta,
-                movement_type=movement_type,
-                note=note,
-                source=source,
-                performed_at=performed_at,
-                staff=staff,
             )
 
     @classmethod
@@ -1018,176 +943,6 @@ class InventoryReservation(ModelMixin):
             if getattr(self, f"{field}_id", None):
                 return getattr(self, field)
         return None
-
-
-class StockMovement(ModelMixin):
-    location_changes: Collection[InventoryLocation] = []
-
-    def __init__(self, *args, **kwargs) -> None:
-        if "location_changes" in kwargs:
-            self.location_changes = kwargs.pop("location_changes")
-        super().__init__(*args, **kwargs)
-
-    product = models.ForeignKey(
-        "Product",
-        on_delete=models.CASCADE,
-        related_name="stock_movements",
-    )
-    movement_type = models.CharField(
-        max_length=32,
-        choices=MovementTypeChoices.choices,
-    )
-    quantity_delta = models.IntegerField(
-        help_text="Positive values add stock, negative values remove stock",
-    )
-    quantity_before = models.IntegerField(editable=False, default=0)
-    quantity_after = models.IntegerField(editable=False)
-    performed_at = models.DateTimeField(default=timezone.now)
-    source = models.CharField(
-        max_length=32,
-        choices=SourceChoices.choices,
-        default=SourceChoices.MANUAL,
-    )
-    note = models.CharField(max_length=512, blank=True, default="")
-    staff = models.ForeignKey(
-        User,
-        on_delete=models.SET_NULL,
-        null=True,
-        blank=True,
-        related_name="stock_movements",
-    )
-
-    objects = StockMovementManager()
-
-    def clean(self):
-        quantity_before = self.quantity_before or self.product.quantity
-        quantity_after = self.quantity_after
-        if not self.quantity_after and self.quantity_delta is not None:
-            quantity_after = quantity_before + self.quantity_delta
-        self.quantity_before = quantity_before
-        self.quantity_after = quantity_after
-        return super().clean()
-
-    def get_location_adjustment_entities(self):
-        """
-        Docstring for _handle_location_adjustment
-
-        :param self: Description
-        :return: tuple: (to_create_inventory_locations, to_update_inventory_locations)
-        1. Iterate through location_changes and prepare InventoryLocation instances
-        2. If location_id is not set, assign default location
-        3. Update quantities based on quantity_delta
-        4. Separate instances into to_create and to_update lists
-        5. Return the two lists
-        """
-
-        to_create_inventory_locations = []
-        to_update_inventory_locations = []
-        to_delete_inventory_locations = []
-
-        location_changes = self.location_changes
-        existing_locations = {
-            inventory_location.location_id: inventory_location
-            for inventory_location in InventoryLocation.objects.filter(
-                product_id=self.product_id,
-            )
-        }
-        if not location_changes:
-            default_location = InventoryLocation(
-                product_id=self.product_id,
-                location=Location.get_default_location(),
-                quantity_delta=self.quantity_delta,
-            )
-            location_changes = [default_location]
-
-        for new_location_change in location_changes:
-            if new_location_change.location_id in existing_locations:
-                _inventory_location = existing_locations[
-                    new_location_change.location_id
-                ]
-                _inventory_location.quantity += new_location_change.quantity_delta
-                _inventory_location.shopify_integration = (
-                    new_location_change.shopify_integration
-                )
-                if _inventory_location.quantity < 0:
-                    raise ValidationError(
-                        f"Insufficient inventory at location {new_location_change.location.name} "
-                        f"for product {self.product.name}."
-                    )
-                if _inventory_location.pk:
-                    to_update_inventory_locations.append(
-                        existing_locations.pop(new_location_change.location_id)
-                    )
-                elif not _inventory_location.pk:
-                    to_create_inventory_locations.append(
-                        existing_locations.pop(new_location_change.location_id)
-                    )
-            else:
-                quantity_delta = new_location_change.quantity_delta or 0
-                if quantity_delta < 0:
-                    raise ValidationError(
-                        f"Insufficient inventory at location "
-                        f"{new_location_change.location.name} "
-                        f"for product {self.product.name}."
-                    )
-                to_create_inventory_locations.append(
-                    InventoryLocation(
-                        product_id=self.product_id,
-                        location_id=new_location_change.location_id,
-                        quantity=quantity_delta,
-                        shopify_integration=new_location_change.shopify_integration,
-                    )
-                )
-        to_delete_inventory_locations = existing_locations.values()
-        return (
-            to_create_inventory_locations,
-            to_update_inventory_locations,
-            to_delete_inventory_locations,
-        )
-
-    class Meta:
-        ordering = ["-performed_at", "-id"]
-
-    @transaction.atomic
-    def save(
-        self,
-        update_product=True,  # if true, this will update product quantity
-        update_shopify_locations=True,
-        *args,
-        **kwargs,
-    ):
-        instance = super().save(*args, **kwargs)
-        (
-            to_create_inventory_locations,
-            to_update_inventory_locations,
-            to_delete_inventory_locations,
-        ) = self.get_location_adjustment_entities()
-
-        shopify_store_code = getattr(self.product.client, "shopify_store_code", "")
-
-        if to_create_inventory_locations:
-            InventoryLocation.objects.bulk_create(
-                objs=to_create_inventory_locations,
-                shopify_store_code=shopify_store_code,
-                update_shopify=update_shopify_locations,
-            )
-        if to_update_inventory_locations:
-            InventoryLocation.objects.bulk_update(
-                objs=to_update_inventory_locations,
-                fields=["quantity", "shopify_integration"],
-                shopify_store_code=shopify_store_code,
-                update_shopify=update_shopify_locations,
-            )
-        if to_delete_inventory_locations:
-            InventoryLocation.objects.bulk_delete(
-                objs=to_delete_inventory_locations,
-                shopify_store_code=shopify_store_code,
-                update_shopify=update_shopify_locations,
-            )
-        if update_product:
-            product = Product._base_manager.select_for_update().get(pk=self.product_id)
-            product.save(update_fields=["updated_at", "shopify_integration"])
-        return instance
 
 
 class FinishedProduct(Product):

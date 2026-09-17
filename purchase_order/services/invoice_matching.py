@@ -832,7 +832,7 @@ class InvoiceMatchingService:
                 pass
 
         updated_items = []
-        stock_movements_count = 0
+        locations_updated = 0
 
         for item_data in items_to_receive:
             order_item_id = item_data.get("order_item_id")
@@ -855,7 +855,7 @@ class InvoiceMatchingService:
                 note = f"{note}: {notes}"
 
             order_item.receive_item_shipment(staff=staff, note=note)
-            stock_movements_count += 1
+            locations_updated += 1
 
             updated_items.append(
                 UpdatedOrderItem(
@@ -875,7 +875,7 @@ class InvoiceMatchingService:
             success=True,
             message=f"Successfully received {len(updated_items)} item(s) from invoice {invoice_number}",
             updated_order_items=updated_items,
-            stock_movements_created=stock_movements_count,
+            locations_updated=locations_updated,
             purchase_order_fully_received=fully_received,
         )
 

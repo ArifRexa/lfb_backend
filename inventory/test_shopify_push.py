@@ -12,14 +12,13 @@ from django.test import TestCase
 from django.utils import timezone
 
 from client.models import Company
-from inventory.constants import MovementTypeChoices, VariantTypeChoices
+from inventory.constants import VariantTypeChoices
 from inventory.integration.shopify.services import _PendingShopifyPush
 from inventory.models import (
     FinishedProduct,
     InventoryLocation,
     Location,
     ShopifyLocation,
-    StockMovement,
 )
 
 PUSH_TARGET = "inventory.integration.shopify.services.set_inventory_quantities"
@@ -210,61 +209,41 @@ class ShopifyAggregatePushTests(TestCase):
 
     # ------------------------------------------------------------ bulk path
 
-    def _movement(self, delta, **save_kwargs):
-        before = self.product.quantity
-        StockMovement(
-            product=self.product,
-            movement_type=MovementTypeChoices.ADJUSTMENT,
-            quantity_before=before,
-            quantity_delta=delta,
-            quantity_after=before + delta,
-            location_changes=[
-                InventoryLocation(
-                    product=self.product, location=self.wh1, quantity_delta=delta
-                ),
-                InventoryLocation(
-                    product=self.product, location=self.wh2, quantity_delta=0
-                ),
-            ],
-        ).save(**save_kwargs)
-
-    def test_stock_movement_bulk_update_pushes_once_with_sum(self):
-        _stock(self.product, self.wh1, 5, self.shopify_a)
+    def test_location_bulk_update_pushes_once_with_sum(self):
+        row = _stock(self.product, self.wh1, 5, self.shopify_a)
         _stock(self.product, self.wh2, 7, self.shopify_a)
 
-        mock = self._run(lambda: self._movement(3))
+        def bump():
+            row.quantity = 8
+            InventoryLocation.objects.bulk_update([row], fields=["quantity"])
+
+        mock = self._run(bump)
         self.assertEqual(mock.call_count, 1)
         self.assertEqual(
             _entries(mock),
             [(self.store, self.item_id, self.shopify_a.shopify_location_id, 15)],
         )
 
-    def test_stock_movement_with_update_shopify_locations_false_does_not_push(self):
-        _stock(self.product, self.wh1, 5, self.shopify_a)
+    def test_location_bulk_update_with_update_shopify_false_does_not_push(self):
+        row = _stock(self.product, self.wh1, 5, self.shopify_a)
         _stock(self.product, self.wh2, 7, self.shopify_a)
 
-        mock = self._run(lambda: self._movement(3, update_shopify_locations=False))
+        def bump():
+            row.quantity = 8
+            InventoryLocation.objects.bulk_update(
+                [row], fields=["quantity"], update_shopify=False
+            )
+
+        mock = self._run(bump)
         mock.assert_not_called()
 
-    def test_stock_movement_dropping_rows_pushes_remaining_sum(self):
+    def test_location_bulk_delete_pushes_remaining_sum(self):
         _stock(self.product, self.wh1, 5, self.shopify_a)
-        _stock(self.product, self.wh2, 7, self.shopify_a)
+        dropped = _stock(self.product, self.wh2, 7, self.shopify_a)
 
-        def drop_wh2():
-            StockMovement(
-                product=self.product,
-                movement_type=MovementTypeChoices.ADJUSTMENT,
-                quantity_before=12,
-                quantity_delta=-7,
-                quantity_after=5,
-                location_changes=[
-                    InventoryLocation(
-                        product=self.product, location=self.wh1, quantity_delta=0
-                    ),
-                ],
-            ).save()
-
-        mock = self._run(drop_wh2)
+        mock = self._run(
+            lambda: InventoryLocation.objects.bulk_delete([dropped])
+        )
         self.assertEqual(mock.call_count, 1)
         self.assertEqual(
             _entries(mock),

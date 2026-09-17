@@ -1,20 +1,21 @@
 from unittest import mock
 
-from django.core.exceptions import ValidationError
 from django.test import TestCase
+from rest_framework.exceptions import ValidationError as APIValidationError
 
 from inventory.integration.shopify import (
-    WEBHOOK_TOPIC_INVENTORY_UPDATE,
+    SHOPIFY_INVENTORY_WEBHOOK_URL,
     ShopifyInventoryLocation,
     ShopifyProduct,
-    ShopifyVariant,
+    ShopifyWebhookTopics,
     _sync_inventory_locations,
     sync_product_with_variants,
 )
-from inventory.models import InventoryLocation, Product, StockMovement, Location
+from inventory.models import InventoryLocation, Product, Location
 from inventory.serializers import ProductSerializer
+from inventory.services.locations import add_on_hand
 from user.constants import UserRoleChoices
-from user.models import ClientUser, User
+from user.models import ClientUser
 
 
 class ProductSerializerVariantUpsertTests(TestCase):
@@ -32,17 +33,13 @@ class ProductSerializerVariantUpsertTests(TestCase):
         )
         self.location = Location.objects.create(name="Variant Warehouse")
 
-    def stock_movement(self, quantity):
-        return {
-            "movement_type": StockMovement.MovementTypeChoices.SHIPMENT,
-            "quantity_delta": quantity,
-            "location_changes": [
-                {
-                    "location": self.location,
-                    "quantity_delta": quantity,
-                }
-            ],
-        }
+    def location_rows(self, quantity):
+        return [
+            {
+                "location": self.location,
+                "quantity": quantity,
+            }
+        ]
 
     def test_update_upserts_variants_and_deletes_omitted_variants(self):
         retained_variant = Product.objects.create(
@@ -63,11 +60,11 @@ class ProductSerializerVariantUpsertTests(TestCase):
                     {
                         "id": retained_variant.id,
                         "name": "Updated",
-                        "stock_movement": self.stock_movement(3),
+                        "inventory_locations": self.location_rows(3),
                     },
                     {
                         "name": "Created",
-                        "stock_movement": self.stock_movement(2),
+                        "inventory_locations": self.location_rows(2),
                     },
                 ]
             },
@@ -111,7 +108,7 @@ class ProductSerializerVariantUpsertTests(TestCase):
         self.assertFalse(self.parent.variants.exists())
 
 
-class StockMovementModelTests(TestCase):
+class InventoryLocationWriteTests(TestCase):
     def setUp(self):
         self.client_user = ClientUser.objects.create(
             username="client@example.com",
@@ -120,40 +117,33 @@ class StockMovementModelTests(TestCase):
             role=UserRoleChoices.CLIENT,
             password="test-pass",
         )
-        self.staff_user = User.objects.create(
-            username="staff@example.com",
-            email="staff@example.com",
-            name="Staff",
-            role=UserRoleChoices.PRODUCTION_LEAD,
-            password="test-pass",
+        parent = Product.objects.create(
+            client=self.client_user,
+            name="Parent",
         )
         self.product = Product.objects.create(
+            parent=parent,
             client=self.client_user,
             name="Sample",
-            quantity=100,
         )
+        self.location = Location.objects.create(name="Main Warehouse")
 
-    def test_stock_movement_updates_product_quantity(self):
-        movement = StockMovement.objects.create(
-            product=self.product,
-            movement_type=StockMovement.MovementTypeChoices.SHIPMENT,
-            quantity_delta=-20,
-            source=StockMovement.SourceChoices.MANUAL,
-            staff=self.staff_user,
-        )
+    def test_add_on_hand_increments_location_and_product_quantity(self):
+        add_on_hand(self.product, self.location, 100)
+        add_on_hand(self.product, self.location, -20)
 
         self.product.refresh_from_db()
+        row = InventoryLocation.objects.get(
+            product=self.product, location=self.location
+        )
+        self.assertEqual(row.quantity, 80)
         self.assertEqual(self.product.quantity, 80)
-        self.assertEqual(movement.quantity_before, 100)
-        self.assertEqual(movement.quantity_after, 80)
+        self.assertEqual(self.product.total_quantity, 80)
 
-    def test_stock_movement_prevents_negative_inventory(self):
-        with self.assertRaises(ValidationError):
-            StockMovement.objects.create(
-                product=self.product,
-                movement_type=StockMovement.MovementTypeChoices.PICKUP,
-                quantity_delta=-500,
-            )
+    def test_add_on_hand_prevents_negative_inventory(self):
+        add_on_hand(self.product, self.location, 10)
+        with self.assertRaises(APIValidationError):
+            add_on_hand(self.product, self.location, -500)
 
 
 class ProductShopifySyncTests(TestCase):
@@ -193,8 +183,8 @@ class ProductShopifySyncTests(TestCase):
         mock_ensure.assert_called_once_with(
             "sync-store",
             "token",
-            topics=[WEBHOOK_TOPIC_INVENTORY_UPDATE],
-            callback_url="https://example.com/webhook",
+            topics=[ShopifyWebhookTopics.INVENTORY_UPDATE],
+            callback_url=SHOPIFY_INVENTORY_WEBHOOK_URL,
         )
         self.assertEqual(mock_sync.call_count, 2)
         for call in mock_sync.call_args_list:
@@ -213,26 +203,27 @@ class ProductShopifySyncTests(TestCase):
             is_shopify_inventory=False,
         )
 
-        with self.assertRaises(ValidationError):
+        with self.assertRaises(APIValidationError):
             Product.sync_shopify_inventory_for_client(invalid_client)
 
     def test_variant_sync_tracks_inventory_item_id(self):
-        shopify_product = ShopifyProduct(
-            shopify_object_id="gid://shopify/Product/1",
-            name="Parent",
-            quantity=0,
-            category="Cat",
-            variants=[
-                ShopifyVariant(
-                    shopify_object_id="gid://shopify/ProductVariant/1",
-                    name="Var 1",
-                    sku="SKU-1",
-                    quantity=1,
-                    price=None,
-                    inventory_item_id="gid://shopify/InventoryItem/123",
-                    inventory_locations=[],
-                )
-            ],
+        shopify_product = ShopifyProduct.model_validate(
+            {
+                "id": "gid://shopify/Product/1",
+                "title": "Parent",
+                "totalInventory": 0,
+                "category": "Cat",
+                "variants": [
+                    {
+                        "id": "gid://shopify/ProductVariant/1",
+                        "title": "Var 1",
+                        "sku": "SKU-1",
+                        "inventoryQuantity": 1,
+                        "inventoryItemId": "gid://shopify/InventoryItem/123",
+                        "inventoryLocations": [],
+                    }
+                ],
+            }
         )
 
         _, variants = sync_product_with_variants(
@@ -246,10 +237,12 @@ class ProductShopifySyncTests(TestCase):
         self.assertIn("last_sync_at", integration)
 
     def test_inventory_location_sync_saves_shopify_metadata(self):
-        location_payload = ShopifyInventoryLocation(
-            shopify_object_id="gid://shopify/Location/1",
-            location="Warehouse A",
-            quantity=5,
+        location_payload = ShopifyInventoryLocation.model_validate(
+            {
+                "shopifyObjectId": "gid://shopify/Location/1",
+                "location": "Warehouse A",
+                "quantity": 5,
+            }
         )
 
         _sync_inventory_locations(
@@ -264,15 +257,11 @@ class ProductShopifySyncTests(TestCase):
             shopify_integration__isnull=False,
         )
         integration = inv_location.shopify_integration
-        self.assertIsInstance(integration, list)
-        self.assertEqual(len(integration), 1)
-        integration = integration[0]
+        self.assertIsInstance(integration, dict)
         self.assertEqual(inv_location.location, default_location)
         self.assertEqual(inv_location.quantity, 5)
         self.assertEqual(integration["id"], "gid://shopify/Location/1")
         self.assertEqual(integration["location_name"], "Warehouse A")
-        self.assertEqual(integration["store_code"], self.client_user.shopify_store_code)
-        self.assertEqual(integration["quantity"], 5)
         self.assertIn("last_sync_at", integration)
 
     def test_inventory_location_sync_updates_existing_records(self):
@@ -282,10 +271,12 @@ class ProductShopifySyncTests(TestCase):
             location=default_location,
             quantity=2,
         )
-        location_payload = ShopifyInventoryLocation(
-            shopify_object_id="gid://shopify/Location/2",
-            location="Warehouse B",
-            quantity=9,
+        location_payload = ShopifyInventoryLocation.model_validate(
+            {
+                "shopifyObjectId": "gid://shopify/Location/2",
+                "location": "Warehouse B",
+                "quantity": 9,
+            }
         )
 
         _sync_inventory_locations(
@@ -296,15 +287,11 @@ class ProductShopifySyncTests(TestCase):
 
         existing.refresh_from_db()
         integration = existing.shopify_integration
-        self.assertIsInstance(integration, list)
-        self.assertEqual(len(integration), 1)
-        integration = integration[0]
+        self.assertIsInstance(integration, dict)
         self.assertEqual(existing.location, default_location)
         self.assertEqual(existing.quantity, 9)
         self.assertEqual(integration["id"], "gid://shopify/Location/2")
         self.assertEqual(integration["location_name"], "Warehouse B")
-        self.assertEqual(integration["store_code"], self.client_user.shopify_store_code)
-        self.assertEqual(integration["quantity"], 9)
         self.assertIn("last_sync_at", integration)
 
 

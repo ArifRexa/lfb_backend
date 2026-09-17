@@ -11,7 +11,6 @@ from inventory.models import (
     InventoryReservation,
     Product,
     ShopifyLocation,
-    StockMovement,
 )
 
 
@@ -156,18 +155,6 @@ class InventoryReservationFilterSet(BaseModelFilterSet):
             "customer_order",
             "purchase_order",
         ]
-
-
-class StockMovementFilterSet(BaseModelFilterSet):
-    product = filters.NumberFilter(method="filter_product")
-
-    def filter_product(self, queryset, name, value):
-        if value:
-            return queryset.filter(Q(product=value) | Q(product__parent=value))
-
-    class Meta:
-        model = StockMovement
-        fields = ["product"]
 
 
 class ShopifyLocationFilterSet(BaseModelFilterSet):

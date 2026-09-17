@@ -2,7 +2,6 @@ from django.db.models import Sum
 from django.db.transaction import atomic
 from drf_spectacular.utils import OpenApiExample, extend_schema_serializer
 from rest_framework import serializers
-from rest_framework.exceptions import APIException
 
 from app.utils.serializers import BaseModelSerializer
 from client.models import Company
@@ -15,12 +14,11 @@ from inventory.models import (
     Location,
     Product,
     ShopifyLocation,
-    StockMovement,
 )
+from inventory.services.locations import set_on_hand
 from purchase_order.serializers.vendor import VendorMiniSerializer
 from user.constants import UserRoleChoices
 from user.models import ClientUser
-from user.serializers import UserBasicInfoSerializer
 
 
 class ShopifyLocationSerializer(BaseModelSerializer):
@@ -235,58 +233,35 @@ class MiniProductSerializerNoInventoryLocation(BaseModelSerializer):
         return data
 
 
-class StockMovementSerializer(BaseModelSerializer):
-    class MovementInventoryLocationSerializer(BaseModelSerializer):
-        quantity_delta = serializers.IntegerField()
-        shopify_integration = ShopifyIntegrationLocationSerializer(
-            allow_null=True, required=False, many=True
+def apply_inventory_locations(
+    product: Product,
+    rows: list[dict] | None,
+    *,
+    create_default: bool = False,
+) -> list[InventoryLocation]:
+    """Set on-hand for nested location rows. Omitted existing rows are left alone."""
+    applied: list[InventoryLocation] = []
+    for row in rows or []:
+        location = row.get("location")
+        if location is None:
+            continue
+        extra = {}
+        if "shopify_integration" in row:
+            extra["shopify_integration"] = row.get("shopify_integration")
+        if "shopify_location" in row:
+            extra["shopify_location"] = row.get("shopify_location")
+        if "client" in row:
+            extra["client"] = row.get("client")
+        elif getattr(product, "client_id", None):
+            extra["client_id"] = product.client_id
+        applied.append(
+            set_on_hand(product, location, int(row.get("quantity") or 0), **extra)
         )
-
-        class Meta:
-            model = InventoryLocation
-            fields = ["id", "location", "quantity_delta", "shopify_integration"]
-
-    location_changes = MovementInventoryLocationSerializer(many=True)
-
-    representor_serializers = {
-        "product": MiniProductSerializer,
-        "staff": UserBasicInfoSerializer,
-    }
-
-    class Meta:
-        model = StockMovement
-        fields = "__all__"
-        extra_kwargs = {
-            "product": {"required": False},
-            "movement_type": {"required": False},
-        }
-        read_only_fields = ["quantity_before", "quantity_after"]
-
-    def get_stock_movement_instance(self, validated_data={}):
-        if not validated_data:
-            self.is_valid(raise_exception=True)
-        validated_data = validated_data or self.validated_data
-        product = validated_data.get("product")
-        if not product:
-            raise serializers.ValidationError(
-                {"product": "This field is required to create StockMovement."}
-            )
-        location_changes_data = validated_data.pop("location_changes", [])
-        stock_movement = StockMovement(**validated_data)
-        stock_movement.location_changes = [
-            InventoryLocation(**location_data | {"product": product})
-            for location_data in location_changes_data
-        ]
-        stock_movement.clean()
-        return stock_movement
-
-    def create(self, validated_data):
-        instance = self.get_stock_movement_instance(validated_data)
-        instance.save()
-        return instance
-
-    def update(self, instance, validated_data):
-        raise APIException("update is disabled for stock movement")
+    if create_default and not applied:
+        applied.append(
+            set_on_hand(product, Location.get_default_location(), 0)
+        )
+    return applied
 
 
 class ProductVariantOrderRowSerializer(serializers.Serializer):
@@ -297,13 +272,11 @@ class ProductVariantOrderRowSerializer(serializers.Serializer):
 class ProductVariantSerializer(ClientProductNameSerializer):
     id = serializers.IntegerField(required=False)
     location_qty_mismatch = serializers.IntegerField(read_only=True)
-    inventory_locations = InventoryLocationSerializer(many=True, read_only=True)
+    inventory_locations = InventoryLocationSerializer(many=True, required=False)
     quantity = serializers.SerializerMethodField(read_only=True)
     reserved_quantity = serializers.IntegerField(read_only=True)
     available_quantity = serializers.IntegerField(read_only=True)
     count_children = serializers.IntegerField(read_only=True)
-
-    stock_movement = StockMovementSerializer(write_only=True)
 
     representor_serializers = {"client": InventoryClientSerializer}
 
@@ -340,66 +313,56 @@ class ProductVariantSerializer(ClientProductNameSerializer):
                         "sku": "TSHIRT-S",
                         "unit_price": "25.00",
                         "unit_cost": "10.00",
-                        "stock_movement": {
-                            "movement_type": "adjustment",
-                            "quantity_delta": 10,
-                            "note": "Initial stock for small size",
-                            "location_changes": [
-                                {
-                                    "location": 1,
-                                    "quantity_delta": 6,
-                                    "shopify_integration": [
-                                        {
-                                            "id": "SHOPIFY LOCATION ID",
-                                            "quantity": 6,
-                                        }
-                                    ],
-                                },
-                                {
-                                    "location": 2,
-                                    "quantity_delta": 4,
-                                    "shopify_integration": [
-                                        {
-                                            "id": "SHOPIFY LOCATION ID",
-                                            "quantity": 4,
-                                        }
-                                    ],
-                                },
-                            ],
-                        },
+                        "inventory_locations": [
+                            {
+                                "location": 1,
+                                "quantity": 6,
+                                "shopify_integration": [
+                                    {
+                                        "id": "SHOPIFY LOCATION ID",
+                                        "quantity": 6,
+                                    }
+                                ],
+                            },
+                            {
+                                "location": 2,
+                                "quantity": 4,
+                                "shopify_integration": [
+                                    {
+                                        "id": "SHOPIFY LOCATION ID",
+                                        "quantity": 4,
+                                    }
+                                ],
+                            },
+                        ],
                     },
                     {
                         "name": "T-Shirt / Medium",
                         "sku": "TSHIRT-M",
                         "unit_price": "25.00",
                         "unit_cost": "10.00",
-                        "stock_movement": {
-                            "movement_type": "adjustment",
-                            "quantity_delta": 8,
-                            "note": "Initial stock for medium size",
-                            "location_changes": [
-                                {
-                                    "location": 1,
-                                    "quantity_delta": 6,
-                                    "shopify_integration": [
-                                        {
-                                            "id": "SHOPIFY LOCATION ID",
-                                            "quantity": 6,
-                                        }
-                                    ],
-                                },
-                                {
-                                    "location": 2,
-                                    "quantity_delta": 2,
-                                    "shopify_integration": [
-                                        {
-                                            "id": "SHOPIFY LOCATION ID",
-                                            "quantity": 2,
-                                        }
-                                    ],
-                                },
-                            ],
-                        },
+                        "inventory_locations": [
+                            {
+                                "location": 1,
+                                "quantity": 6,
+                                "shopify_integration": [
+                                    {
+                                        "id": "SHOPIFY LOCATION ID",
+                                        "quantity": 6,
+                                    }
+                                ],
+                            },
+                            {
+                                "location": 2,
+                                "quantity": 2,
+                                "shopify_integration": [
+                                    {
+                                        "id": "SHOPIFY LOCATION ID",
+                                        "quantity": 2,
+                                    }
+                                ],
+                            },
+                        ],
                     },
                 ],
             },
@@ -412,33 +375,28 @@ class ProductVariantSerializer(ClientProductNameSerializer):
                 "sku": "STICKER-001",
                 "unit_price": "5.00",
                 "unit_cost": "1.00",
-                "stock_movement": {
-                    "movement_type": "adjustment",
-                    "quantity_delta": 8,
-                    "note": "Initial stock",
-                    "location_changes": [
-                        {
-                            "location": 1,
-                            "quantity_delta": 6,
-                            "shopify_integration": [
-                                {
-                                    "id": "SHOPIFY LOCATION ID",
-                                    "quantity": 6,
-                                }
-                            ],
-                        },
-                        {
-                            "location": 2,
-                            "quantity_delta": 2,
-                            "shopify_integration": [
-                                {
-                                    "id": "SHOPIFY LOCATION ID",
-                                    "quantity": 2,
-                                }
-                            ],
-                        },
-                    ],
-                },
+                "inventory_locations": [
+                    {
+                        "location": 1,
+                        "quantity": 6,
+                        "shopify_integration": [
+                            {
+                                "id": "SHOPIFY LOCATION ID",
+                                "quantity": 6,
+                            }
+                        ],
+                    },
+                    {
+                        "location": 2,
+                        "quantity": 2,
+                        "shopify_integration": [
+                            {
+                                "id": "SHOPIFY LOCATION ID",
+                                "quantity": 2,
+                            }
+                        ],
+                    },
+                ],
             },
             request_only=True,
         ),
@@ -446,7 +404,6 @@ class ProductVariantSerializer(ClientProductNameSerializer):
 )
 class ProductSerializer(ProductVariantSerializer):
     variants = ProductVariantSerializer(many=True, required=False)
-    stock_movement = StockMovementSerializer(write_only=True, required=False)
     quantity = serializers.IntegerField(read_only=True)
 
     @property
@@ -470,13 +427,6 @@ class ProductSerializer(ProductVariantSerializer):
             instance.inventory_locations.aggregate(total=Sum("quantity"))["total"] or 0
         )
 
-    def validate_stock_movement(self, value):
-        if not value and not self.initial_data.get("variants"):
-            raise serializers.ValidationError(
-                "This field is required when no variants are provided."
-            )
-        return value
-
     def _upsert_variants(self, instance, variants_data):
         if variants_data is None:
             return []
@@ -485,16 +435,14 @@ class ProductSerializer(ProductVariantSerializer):
             return []
 
         existing_variants = instance.variants.in_bulk()
-        stock_movement_serializer = StockMovementSerializer()
         changed_variants = []
 
         for data in variants_data:
             variant_data = data.copy()
-            variant_stock_movement_data = variant_data.pop("stock_movement", None)
-            if variant_stock_movement_data:
-                variant_stock_movement_data = variant_stock_movement_data.copy()
+            location_rows = variant_data.pop("inventory_locations", None)
             variant_id = variant_data.pop("id", None)
             variant = existing_variants.pop(variant_id, None)
+            creating = variant is None
             if variant is None:
                 variant = Product(parent=instance)
 
@@ -502,26 +450,12 @@ class ProductSerializer(ProductVariantSerializer):
             for attr, value in variant_data.items():
                 setattr(variant, attr, value)
 
-            stock_movement_instance = None
-            if variant_stock_movement_data:
-                stock_movement_instance = (
-                    stock_movement_serializer.get_stock_movement_instance(
-                        validated_data=variant_stock_movement_data
-                        | {"product": variant}
-                    )
-                )
-                variant.quantity = stock_movement_instance.quantity_after
-
             variant.save()
-
-            if stock_movement_instance:
-                stock_movement_instance.product = variant
-                stock_movement_instance.save(update_shopify_locations=False)
-                setattr(
-                    variant,
-                    "_inventory_locations",
-                    stock_movement_instance.location_changes,
-                )
+            applied = apply_inventory_locations(
+                variant, location_rows, create_default=creating
+            )
+            if applied:
+                setattr(variant, "_inventory_locations", applied)
                 changed_variants.append(variant)
 
         instance.variants.filter(id__in=existing_variants.keys()).delete()
@@ -530,13 +464,13 @@ class ProductSerializer(ProductVariantSerializer):
     @atomic
     def create(self, validated_data):
         variants_data = validated_data.pop("variants", [])
-        stock_movement_data = validated_data.pop("stock_movement", None)
+        location_rows = validated_data.pop("inventory_locations", None)
 
         if not variants_data:
             variants_data = [
                 {
                     "name": "Default Title",
-                    "stock_movement": stock_movement_data,
+                    "inventory_locations": location_rows,
                     "sku": validated_data.get("sku"),
                     "unit_price": validated_data.get("unit_price"),
                     "unit_cost": validated_data.get("unit_cost"),
@@ -551,12 +485,14 @@ class ProductSerializer(ProductVariantSerializer):
     @atomic
     def update(self, instance, validated_data):
         variants_data = validated_data.pop("variants", None)
-        validated_data.pop("stock_movement", None)
+        location_rows = validated_data.pop("inventory_locations", None)
 
         for attr, value in validated_data.items():
             setattr(instance, attr, value)
         instance.save()
         self._upsert_variants(instance, variants_data)
+        if location_rows is not None:
+            apply_inventory_locations(instance, location_rows)
         return instance
 
 
@@ -685,8 +621,6 @@ class ListFinishedProductSerializer(ProductVariantOnlyMiniSerializer):
 
 
 class FinishedProductSerializer(ProductVariantSerializer):
-    stock_movement = StockMovementSerializer(write_only=True, required=False)
-
     @property
     def representor_serializers(self):
         from client.serializers import CompanySerializer
@@ -726,16 +660,7 @@ class FinishedProductSerializer(ProductVariantSerializer):
     @atomic
     def create(self, validated_data):
         parent = validated_data.pop("parent")
-        stock_movement_data = validated_data.pop(
-            "stock_movement",
-            {
-                "movement_type": "adjustment",
-                "quantity_delta": 0,
-                "source": "manual",
-                "note": "Finished product created",
-                "location_changes": [],
-            },
-        )
+        location_rows = validated_data.pop("inventory_locations", None)
 
         finished_product = FinishedProduct(
             **validated_data,
@@ -743,35 +668,19 @@ class FinishedProductSerializer(ProductVariantSerializer):
             variant_type=VariantTypeChoices.FINISHED,
         )
         finished_product.save()
-
-        stock_movement_instance = StockMovementSerializer().get_stock_movement_instance(
-            validated_data=stock_movement_data | {"product": finished_product}
+        apply_inventory_locations(
+            finished_product, location_rows, create_default=True
         )
-        stock_movement_instance.product = finished_product
-        stock_movement_instance.save(update_shopify_locations=False)
-
         return finished_product
 
     @atomic
     def update(self, instance, validated_data):
-        stock_movement_data = validated_data.pop(
-            "stock_movement",
-            {
-                "movement_type": "adjustment",
-                "quantity_delta": 0,
-                "source": "manual",
-                "note": "Finished product updated",
-                "location_changes": [],
-            },
-        )
+        location_rows = validated_data.pop("inventory_locations", None)
         for attr, value in validated_data.items():
             setattr(instance, attr, value)
         instance.save()
-        stock_movement_instance = StockMovementSerializer().get_stock_movement_instance(
-            validated_data=stock_movement_data | {"product": instance}
-        )
-        stock_movement_instance.product = instance
-        stock_movement_instance.save(update_shopify_locations=False)
+        if location_rows is not None:
+            apply_inventory_locations(instance, location_rows)
         return instance
 
 
