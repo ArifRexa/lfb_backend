@@ -718,9 +718,9 @@ class InventoryLocation(ModelMixin):
     #     blank=True,
     #     help_text="Shopify location name where this inventory is stored",
     # )
-    shopify_integration = SchemaField(
-        schema=InventoryLocationShopifyIntegrationSchema, null=True, blank=True
-    )
+    # shopify_integration = SchemaField(
+    #     schema=InventoryLocationShopifyIntegrationSchema, null=True, blank=True
+    # )
 
     shopify_location = models.ForeignKey(
         ShopifyLocation,
@@ -750,8 +750,8 @@ class InventoryLocation(ModelMixin):
                 pairs.add((self.product_id, shopify_location_id))
         return pairs
 
-    class Meta:
-        unique_together = ("product", "location", "client")
+    # class Meta:
+    #     unique_together = ("product", "location", "client")
 
     def save(self, *args, **kwargs) -> None:
         # instance = super().save(*args, **kwargs)

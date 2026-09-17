@@ -42,9 +42,15 @@ class OrderFilterSet(BaseModelFilterSet):
             return queryset.filter(confirmed_at__isnull=False)
         return queryset.filter(confirmed_at__isnull=True)
 
+    has_task = filters.BooleanFilter(
+        field_name="task",
+        lookup_expr="isnull",
+        exclude=True,
+    )
+
     class Meta:
         model = Order
-        fields = ["client", "is_confirmed", "project", "status"]
+        fields = ["client", "is_confirmed", "project", "status", "task"]
 
 
 class OrderItemFilterSet(BaseModelFilterSet):

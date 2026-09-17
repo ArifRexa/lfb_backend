@@ -1,6 +1,7 @@
 from django.contrib import admin
 from django.urls import reverse
 from django.utils.html import format_html
+
 from inventory.models import (
     InventoryLocation,
     InventoryReservation,
@@ -49,11 +50,14 @@ class ProductAdmin(admin.ModelAdmin):
         if count == 0:
             return "No variants"
 
-        url = reverse("admin:inventory_product_changelist") + f"?parent__id__exact={obj.id}"
+        url = (
+            reverse("admin:inventory_product_changelist")
+            + f"?parent__id__exact={obj.id}"
+        )
         return format_html(
             '<a class="button" href="{}" style="padding: 5px 10px; background: #417690; color: white; border-radius: 4px; text-decoration: none;">View {} Variants</a>',
             url,
-            count
+            count,
         )
 
     view_variants_button.short_description = "Variants"
@@ -63,11 +67,13 @@ class ProductAdmin(admin.ModelAdmin):
         if obj.parent_id is not None:
             # This is a variant, show link to parent
             if obj.parent:
-                parent_url = reverse("admin:inventory_product_change", args=[obj.parent.id])
+                parent_url = reverse(
+                    "admin:inventory_product_change", args=[obj.parent.id]
+                )
                 return format_html(
                     '<a href="{}" style="font-size: 14px; font-weight: bold;">View Parent Product: {}</a>',
                     parent_url,
-                    obj.parent.name
+                    obj.parent.name,
                 )
             return "No parent"
 
@@ -80,11 +86,14 @@ class ProductAdmin(admin.ModelAdmin):
                 '<p style="color: #666;">No variants yet. Create child products with this product as parent.</p>'
             )
 
-        url = reverse("admin:inventory_product_changelist") + f"?parent__id__exact={obj.id}"
+        url = (
+            reverse("admin:inventory_product_changelist")
+            + f"?parent__id__exact={obj.id}"
+        )
         return format_html(
             '<a href="{}" class="button" style="padding: 8px 15px; background: #417690; color: white; border-radius: 4px; text-decoration: none; display: inline-block; margin-top: 5px;">View All {} Variants →</a>',
             url,
-            count
+            count,
         )
 
     view_variants_link.short_description = "Product Variants"
@@ -98,7 +107,6 @@ class InventoryLocationAdmin(admin.ModelAdmin):
         "quantity",
         "quantity_reserved",
         "quantity_incoming",
-        "shopify_integration",
     )
     readonly_fields = ("quantity_reserved", "quantity_incoming")
 

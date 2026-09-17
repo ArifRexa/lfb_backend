@@ -11,7 +11,7 @@ from inventory.integration.shopify import (
     _sync_inventory_locations,
     sync_product_with_variants,
 )
-from inventory.models import InventoryLocation, Product, Location
+from inventory.models import InventoryLocation, Location, Product
 from inventory.serializers import ProductSerializer
 from inventory.services.locations import add_on_hand
 from user.constants import UserRoleChoices
@@ -81,7 +81,9 @@ class ProductSerializerVariantUpsertTests(TestCase):
             3,
         )
         self.assertEqual(
-            InventoryLocation.objects.get(product=variants.get(name="Created")).quantity,
+            InventoryLocation.objects.get(
+                product=variants.get(name="Created")
+            ).quantity,
             2,
         )
 
@@ -233,7 +235,9 @@ class ProductShopifySyncTests(TestCase):
         )
 
         integration = variants[0].shopify_integration
-        self.assertEqual(integration["inventory_item_id"], "gid://shopify/InventoryItem/123")
+        self.assertEqual(
+            integration["inventory_item_id"], "gid://shopify/InventoryItem/123"
+        )
         self.assertIn("last_sync_at", integration)
 
     def test_inventory_location_sync_saves_shopify_metadata(self):
@@ -364,11 +368,7 @@ class PutawaySuggestionTests(TestCase):
             name="Occupied Shelf", length=40, width=40, height=40
         )
         InventoryLocation.objects.bulk_create(
-            [
-                InventoryLocation(
-                    product=self.product, location=occupied, quantity=2
-                )
-            ],
+            [InventoryLocation(product=self.product, location=occupied, quantity=2)],
             update_shopify=False,
         )
 
@@ -385,7 +385,9 @@ class PutawaySuggestionTests(TestCase):
         result = self.suggest(self.product, quantity=1)
 
         suggested_ids = [s["location_id"] for s in result["suggestions"]]
-        self.assertEqual(suggested_ids.index(snug.id) < suggested_ids.index(big.id), True)
+        self.assertEqual(
+            suggested_ids.index(snug.id) < suggested_ids.index(big.id), True
+        )
 
     def test_degrades_gracefully_without_dimension_data(self):
         no_dims_location = Location.objects.create(name="Mystery Shelf")

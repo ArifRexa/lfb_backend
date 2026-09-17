@@ -258,9 +258,7 @@ def apply_inventory_locations(
             set_on_hand(product, location, int(row.get("quantity") or 0), **extra)
         )
     if create_default and not applied:
-        applied.append(
-            set_on_hand(product, Location.get_default_location(), 0)
-        )
+        applied.append(set_on_hand(product, Location.get_default_location(), 0))
     return applied
 
 
@@ -668,9 +666,7 @@ class FinishedProductSerializer(ProductVariantSerializer):
             variant_type=VariantTypeChoices.FINISHED,
         )
         finished_product.save()
-        apply_inventory_locations(
-            finished_product, location_rows, create_default=True
-        )
+        apply_inventory_locations(finished_product, location_rows, create_default=True)
         return finished_product
 
     @atomic
