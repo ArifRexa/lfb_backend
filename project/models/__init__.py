@@ -17,6 +17,7 @@ from .project import (
 )
 from .handoff import HandoffChecklist
 from .proposal_version import ProposalVersion
+from .task_plan_feedback import TaskPlanFeedback
 from .task import (
     SubTask,
     SubTaskManager,
@@ -51,6 +52,8 @@ __all__ = [
     "ProjectStatusTracking",
     # Proposal versioning
     "ProposalVersion",
+    # Plan feedback
+    "TaskPlanFeedback",
     # Task models/managers
     "SubTask",
     "SubTaskManager",

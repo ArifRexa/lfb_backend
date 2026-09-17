@@ -74,6 +74,8 @@ from project.serializers import (
     ProjectSerializer,
     ProjectStatusTrackingSerializer,
     ProjectStatusUpdateSerializer,
+    TaskPlanFeedbackBulkCreateSerializer,
+    TaskPlanFeedbackSerializer,
     TaskSerializer,
 )
 from project.serializers.project import (
@@ -182,6 +184,7 @@ class ProjectViewSet(BaseModelViewSet, ExportMixin):
         "list_mini": ProjectMiniSerializer,
         "need_attention_of_client": ProjectNeedAttentionOfClientSerializer,
         "upload_asana_project": UploadAsanaProjectSerializer,
+        "plan_feedback": TaskPlanFeedbackBulkCreateSerializer,
     }
     filter_backends = [
         ProximityOrderingFilter,
@@ -451,6 +454,30 @@ class ProjectViewSet(BaseModelViewSet, ExportMixin):
         serializer.is_valid(raise_exception=True)
         serializer.save()
         return response.Response(serializer.data, status=status.HTTP_200_OK)
+
+    @extend_schema(
+        summary="Bulk create task plan feedback",
+        description=(
+            "Store PM review decisions for an AI-generated task plan. "
+            "Accepts a list of feedback rows sharing one review_session_id."
+        ),
+        request=TaskPlanFeedbackBulkCreateSerializer,
+        responses={201: TaskPlanFeedbackSerializer(many=True)},
+    )
+    @decorators.action(methods=["post"], detail=True, url_path="plan-feedback")
+    @transaction.atomic
+    def plan_feedback(self, request, pk=None, *args, **kwargs):
+        project = self.get_object()
+        serializer = self.get_serializer(
+            data=request.data,
+            context={**self.get_serializer_context(), "project": project},
+        )
+        serializer.is_valid(raise_exception=True)
+        created = serializer.save()
+        return response.Response(
+            TaskPlanFeedbackSerializer(created, many=True).data,
+            status=status.HTTP_201_CREATED,
+        )
 
     @decorators.action(
         methods=["get", "post"],
