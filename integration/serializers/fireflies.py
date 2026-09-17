@@ -3,7 +3,8 @@ Serializers for Fireflies integration.
 """
 
 from rest_framework import serializers
-from integration.models import FirefliesMeeting
+
+from integration.models import FirefliesMeeting, MeetingAttachment
 
 
 class FirefliesMeetingSerializer(serializers.ModelSerializer):
@@ -48,3 +49,43 @@ class FirefliesMeetingSerializer(serializers.ModelSerializer):
             "created_at",
             "updated_at",
         ]
+
+
+class MeetingAttachmentSerializer(serializers.ModelSerializer):
+    """Multipart upload serializer for meeting visual/document attachments."""
+
+    file = serializers.FileField()
+
+    class Meta:
+        model = MeetingAttachment
+        fields = [
+            "id",
+            "meeting",
+            "file",
+            "file_name",
+            "file_type",
+            "file_size",
+            "context_item_id",
+            "uploaded_by",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = [
+            "id",
+            "meeting",
+            "file_name",
+            "file_type",
+            "file_size",
+            "uploaded_by",
+            "created_at",
+            "updated_at",
+        ]
+
+    def create(self, validated_data: dict) -> MeetingAttachment:
+        file = validated_data["file"]
+        validated_data["file_name"] = file.name
+        validated_data["file_type"] = getattr(file, "content_type", None) or ""
+        validated_data["file_size"] = getattr(file, "size", 0) or 0
+        if "uploaded_by" not in validated_data:
+            validated_data["uploaded_by"] = self.context["request"].user
+        return super().create(validated_data)
