@@ -1165,6 +1165,13 @@ class ActionItemBadge(Badge):
         blank=True,
         help_text="Suggested deadline from extraction",
     )
+    needs_visual_context = models.BooleanField(
+        default=False,
+        help_text=(
+            "True when extraction references visuals (slides, mockups) "
+            "that cannot be resolved from transcript text alone."
+        ),
+    )
 
     class Meta:
         indexes = [
@@ -1185,23 +1192,13 @@ class ActionItemBadge(Badge):
         return self.expires_at and timezone.now() >= self.expires_at
 
     def accept(self, creator=None):
-        import time
-        from django.utils import timezone
         from project.models import Task
 
-        project = None
-        if self.source_meeting:
-            project = self.source_meeting.project
-        elif self.source_email:
-            project = self.source_email.project
         task = Task.objects.create(
-            project=project,
-            name=self.title or self.description[:255],
-            description=self.description,
-            assignee=self.owner,
-            priority=self._map_priority(),
-            is_ai_generated=True,
-            created_by=creator,
+            **self._build_task_create_kwargs(
+                assignee=self.owner,
+                creator=creator,
+            )
         )
         self.created_task = task
         self.action_status = "accepted"
@@ -1211,26 +1208,21 @@ class ActionItemBadge(Badge):
         return task
 
     def delegate(self, delegate_to_user):
-        from django.utils import timezone
         from project.models import Task
 
-        project = None
-        if self.source_meeting:
-            project = self.source_meeting.project
-        elif self.source_email:
-            project = self.source_email.project
         task = Task.objects.create(
-            project=project,
-            name=self.title or self.description[:255],
-            description=self.description,
-            assignee=delegate_to_user,
-            priority=self._map_priority(),
-            is_ai_generated=True,
+            **self._build_task_create_kwargs(
+                assignee=delegate_to_user,
+                creator=None,
+            )
         )
         self.created_task = task
         self.delegated_to = delegate_to_user
         self.action_status = "delegated"
-        self.resolve(method="bravo", note=f"Task #{task.id} created, assigned to {delegate_to_user}")
+        self.resolve(
+            method="bravo",
+            note=f"Task #{task.id} created, assigned to {delegate_to_user}",
+        )
         self.save(update_fields=["created_task", "delegated_to", "action_status"])
         self._record_learning_feedback(accepted=True)
         return task
@@ -1253,6 +1245,60 @@ class ActionItemBadge(Badge):
     def _map_priority(self):
         mapping = {"high": 1, "medium": 3, "low": 5}
         return mapping.get(self.priority, 3)
+
+    def _build_task_create_kwargs(self, *, assignee, creator=None) -> dict:
+        from decimal import Decimal
+
+        from ai_agents.constants import ActionTypeChoices
+        from project.constants import TaskComplexityChoices, TaskTypeChoices
+
+        project = None
+        if self.source_meeting:
+            project = self.source_meeting.project
+        elif self.source_email:
+            project = self.source_email.project
+
+        kwargs = {
+            "project": project,
+            "name": self.title or self.description[:255],
+            "description": self.description,
+            "assignee": assignee,
+            "priority": self._map_priority(),
+            "is_ai_generated": True,
+        }
+        if creator is not None:
+            kwargs["created_by"] = creator
+
+        is_revision = self.action_type == ActionTypeChoices.REVISION_REQUEST
+        if is_revision and self.linked_task_id:
+            linked = self.linked_task
+            kwargs["parent"] = linked
+            kwargs["project"] = linked.project
+            kwargs["complexity"] = TaskComplexityChoices.SIMPLE
+            kwargs["estimated_hours"] = Decimal("1.0")
+            if self.extracted_estimated_hours is not None:
+                kwargs["estimated_hours"] = self.extracted_estimated_hours
+        else:
+            if self.extracted_task_type:
+                tt = self.extracted_task_type
+                if tt in TaskTypeChoices.values:
+                    kwargs["task_type"] = tt
+            if self.extracted_estimated_hours is not None:
+                kwargs["estimated_hours"] = self.extracted_estimated_hours
+            if self.extracted_deadline:
+                from datetime import datetime
+
+                from django.utils import timezone as tz
+
+                due = datetime.combine(
+                    self.extracted_deadline,
+                    datetime.max.time().replace(microsecond=0),
+                )
+                if tz.is_naive(due):
+                    due = tz.make_aware(due)
+                kwargs["due_at"] = due
+
+        return kwargs
 
     def _record_learning_feedback(self, accepted: bool):
         try:
@@ -1300,6 +1346,34 @@ class EstimationBaseline(ModelMixin):
             f"{self.task_type}/{self.complexity}: "
             f"avg={self.average_hours}h (n={self.sample_count})"
         )
+
+
+class UtilizationAlertState(ModelMixin):
+    """
+    B11 fire-once state: tracks whether a user is currently above a utilisation threshold.
+    """
+
+    user = models.ForeignKey(
+        "user.User",
+        on_delete=models.CASCADE,
+        related_name="utilization_alert_states",
+    )
+    threshold_key = models.CharField(
+        max_length=16,
+        help_text="Threshold band key, e.g. '85' or '100'.",
+    )
+    is_above = models.BooleanField(
+        default=False,
+        help_text="True while utilisation remains at/above this threshold band.",
+    )
+
+    class Meta:
+        verbose_name = "Utilization Alert State"
+        verbose_name_plural = "Utilization Alert States"
+        unique_together = [("user", "threshold_key")]
+
+    def __str__(self):
+        return f"{self.user_id} @ {self.threshold_key}: above={self.is_above}"
 
 
 # ---------------------------------------------------------------------------

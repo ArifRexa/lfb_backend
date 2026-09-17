@@ -540,6 +540,23 @@ class Task(ModelMixin, Timer):
             if mutated and update_fields is not None:
                 kwargs["update_fields"] = list(set(update_fields) | set(mutated))
 
+        # Throttle A7: blocked capacity inference
+        from project.constants import TaskStatusChoices
+        from project.services.task_blocking import infer_block_frees_capacity
+
+        if self.status == TaskStatusChoices.BLOCKED and (
+            self.pk is not None
+            and self._old_status != TaskStatusChoices.BLOCKED
+        ):
+            reason = getattr(self, "_blocking_reason", "") or ""
+            self.block_frees_capacity = infer_block_frees_capacity(reason)
+        elif (
+            self.pk is not None
+            and self._old_status == TaskStatusChoices.BLOCKED
+            and self.status != TaskStatusChoices.BLOCKED
+        ):
+            self.block_frees_capacity = False
+
         return super().save(*args, **kwargs)
 
 

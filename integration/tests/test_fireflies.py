@@ -20,6 +20,8 @@ os.environ.setdefault("OPENAI_API_KEY", "test-openai-key-for-tests")
 from datetime import datetime, timedelta
 from unittest.mock import MagicMock, patch
 
+from decimal import Decimal
+
 from django.test import TestCase, override_settings
 from django.utils import timezone
 from rest_framework.test import APITestCase
@@ -393,13 +395,35 @@ class FirefliesExtractionServiceTests(TestCase):
         [
             {"title": "Push staging", "description": "Yeamin pushes to staging",
              "assignee": "Yeamin", "is_external": false, "priority": "high",
-             "confidence": 0.9, "source": "inferred"}
+             "confidence": 0.9, "source": "inferred",
+             "action_type": "task_creation", "estimated_hours": 2.5,
+             "task_type": "production", "deadline": "2026-10-01",
+             "needs_visual_context": false}
         ]
         """
         items = FirefliesExtractionService._parse_response(response)
         self.assertEqual(len(items), 1)
         self.assertEqual(items[0]["title"], "Push staging")
         self.assertEqual(items[0]["confidence"], 0.9)
+        self.assertEqual(items[0]["action_type"], "task_creation")
+        self.assertEqual(items[0]["estimated_hours"], Decimal("2.50"))
+        self.assertEqual(items[0]["task_type"], "production")
+        self.assertEqual(str(items[0]["deadline"]), "2026-10-01")
+
+    def test_parse_enriched_invalid_enums_stripped(self):
+        response = """
+        [{"title": "X", "confidence": 0.9, "assignee": "A", "is_external": false,
+          "priority": "medium", "source": "inferred", "description": "",
+          "action_type": "not_valid", "task_type": "bogus"}]
+        """
+        items = FirefliesExtractionService._parse_response(response)
+        self.assertEqual(items[0]["action_type"], "")
+        self.assertEqual(items[0]["task_type"], "")
+
+    def test_prompt_includes_reversal_rule(self):
+        from integration.services import fireflies_extraction
+
+        self.assertIn("FINAL decision", fireflies_extraction.EXTRACTION_PROMPT)
 
     def test_parse_response_filters_below_0_5_confidence(self):
         response = """

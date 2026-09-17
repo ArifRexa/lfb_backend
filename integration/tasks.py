@@ -1858,6 +1858,11 @@ def extract_meeting_action_items_task(meeting_id: int):
                 confidence=item.get("confidence", 0.8),
                 action_status="pending",
                 expires_at=expires_default,
+                action_type=item.get("action_type") or "",
+                extracted_estimated_hours=item.get("estimated_hours"),
+                extracted_task_type=item.get("task_type") or "",
+                extracted_deadline=item.get("deadline"),
+                needs_visual_context=item.get("needs_visual_context", False),
             )
             created_count += 1
             if item.get("is_external"):

@@ -732,6 +732,11 @@ class ActionItemBadgeListSerializer(BadgeListSerializer):
             "linked_task",
             "delegated_to",
             "expires_at",
+            "action_type",
+            "extracted_estimated_hours",
+            "extracted_task_type",
+            "extracted_deadline",
+            "needs_visual_context",
         ]
         read_only_fields = fields
 

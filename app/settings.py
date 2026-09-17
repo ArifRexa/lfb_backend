@@ -428,6 +428,16 @@ CELERY_BEAT_SCHEDULE = {
         "task": "ai_agents.run_warehouse_burnout_scan",
         "schedule": crontab(hour=18, minute=0),
     },
+    # Throttle A4: Weekly estimation baseline calibration (Monday 5 AM CT)
+    "calibrate-estimation-model": {
+        "task": "ai_agents.calibrate_estimation_model",
+        "schedule": crontab(hour=5, minute=0, day_of_week=1),
+    },
+    # Throttle B11: Daily utilization overload badge scan (7:30 AM CT)
+    "run-utilization-overload-scan": {
+        "task": "ai_agents.run_utilization_overload_scan",
+        "schedule": crontab(hour=7, minute=30),
+    },
 }
 
 BADGE_EVALUATION_MODE = env("BADGE_EVALUATION_MODE", default="async")

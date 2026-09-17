@@ -9,9 +9,14 @@ items from meeting transcripts and summaries. Routes items by confidence:
 import json
 import logging
 import re
+from datetime import date, datetime
+from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from django.utils import timezone
+
+from ai_agents.constants import ActionTypeChoices
+from project.constants import TaskTypeChoices
 
 logger = logging.getLogger(__name__)
 
@@ -35,6 +40,13 @@ For each action item, return:
 - is_external: true if the assignee is NOT a Scout/HRM user
 - priority: high / medium / low
 - confidence: 0.0-1.0
+- action_type: one of approval, rejection, status_change, task_creation, scope_change,
+  revision_request, follow_up, information, budget_signal, timeline_signal,
+  personnel_change, vendor_confirmation
+- estimated_hours: number or null (rough effort if discussed)
+- task_type: one of production, design, photography, video_edit, warehouse, social_post, system or null
+- deadline: ISO date YYYY-MM-DD or null
+- needs_visual_context: true if the item references slides, screen share, mockups, or visuals you cannot resolve from text alone
 
 Rules:
 - ONLY actionable items. "We should think about X" is NOT actionable. "Yeamin will push to staging today" IS actionable.
@@ -43,8 +55,48 @@ Rules:
 - Skip items below 0.5 confidence.
 - If you find items Fireflies missed, add them with source: "inferred".
 - If a Fireflies item is wrong or vague, refine it.
+- When the same topic is discussed more than once and the decision changes, only extract the FINAL decision.
+- If the item references visuals (deck, mockup, shared screen) you cannot resolve from text, set needs_visual_context true.
 
 Return JSON array of objects. No preamble. No markdown formatting."""
+
+
+def _coerce_action_type(raw: Any) -> str:
+    value = str(raw or "").lower().strip()
+    if value in ActionTypeChoices.values:
+        return value
+    return ""
+
+
+def _coerce_task_type(raw: Any) -> str:
+    value = str(raw or "").lower().strip()
+    if value in TaskTypeChoices.values:
+        return value
+    return ""
+
+
+def _parse_deadline(raw: Any) -> date | None:
+    if raw is None or raw == "":
+        return None
+    if isinstance(raw, date) and not isinstance(raw, datetime):
+        return raw
+    text = str(raw).strip()[:10]
+    try:
+        return datetime.strptime(text, "%Y-%m-%d").date()
+    except ValueError:
+        return None
+
+
+def _coerce_estimated_hours(raw: Any) -> Decimal | None:
+    if raw is None or raw == "":
+        return None
+    try:
+        value = Decimal(str(raw))
+        if value < 0:
+            return None
+        return value.quantize(Decimal("0.01"))
+    except (InvalidOperation, ValueError):
+        return None
 
 
 class FirefliesExtractionService:
@@ -57,8 +109,7 @@ class FirefliesExtractionService:
         """
         Extract action items from a FirefliesMeeting.
 
-        Returns list of dicts:
-        [{title, description, assignee, is_external, priority, confidence, source}, ...]
+        Returns list of dicts with legacy + Throttle A5 enrichment fields.
         """
         from integration.models import FirefliesMeeting
 
@@ -154,6 +205,11 @@ class FirefliesExtractionService:
                     "priority": item.get("priority", "medium") if item.get("priority") in ("high", "medium", "low") else "medium",
                     "confidence": confidence,
                     "source": str(item.get("source", "inferred")),
+                    "action_type": _coerce_action_type(item.get("action_type")),
+                    "estimated_hours": _coerce_estimated_hours(item.get("estimated_hours")),
+                    "task_type": _coerce_task_type(item.get("task_type")),
+                    "deadline": _parse_deadline(item.get("deadline")),
+                    "needs_visual_context": bool(item.get("needs_visual_context", False)),
                 })
             return parsed
         except (json.JSONDecodeError, ValueError) as e:

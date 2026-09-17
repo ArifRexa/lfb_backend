@@ -3339,6 +3339,14 @@ RULE_METADATA: dict[str, tuple[str, str]] = {
         "task_management",
         "Check in with the warehouse worker — zero completions for multiple days.",
     ),
+    "team_utilization_heavy": (
+        "project_management",
+        "Review swimlane capacity — a team member crossed 85% utilization.",
+    ),
+    "team_utilization_overloaded": (
+        "project_management",
+        "Review swimlane capacity — a team member crossed 100% utilization.",
+    ),
 
     # S1 — Content Overdue
     "s1_content_overdue": (

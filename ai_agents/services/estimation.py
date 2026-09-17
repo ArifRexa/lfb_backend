@@ -108,6 +108,7 @@ def _baseline_hours(task_type: str | None, complexity: str | None) -> float | No
                 EstimationBaseline.objects.filter(
                     task_type=task_type,
                     complexity=complexity,
+                    sample_count__gte=3,
                 )
                 .only("average_hours", "sample_count")
                 .first()

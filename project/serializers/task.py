@@ -406,9 +406,17 @@ class TaskAssetSerializer(BaseModelSerializer):
 
 
 class TaskUpdateStatusSerializer(BaseModelSerializer):
+    comment = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        default="",
+        write_only=True,
+        help_text="Optional note when changing status (used for blocked reason).",
+    )
+
     class Meta:
         model = Task
-        fields = ["id", "status"]
+        fields = ["id", "status", "comment"]
         ref_name = "task_update_serializer"
 
     def validate_status(self, value):
@@ -426,6 +434,13 @@ class TaskUpdateStatusSerializer(BaseModelSerializer):
         ):
             raise ValidationError("You dont have the permission to set this status!")
         return value
+
+    def update(self, instance, validated_data):
+        comment = validated_data.pop("comment", "")
+        new_status = validated_data.get("status", instance.status)
+        if new_status == TaskStatusChoices.BLOCKED and comment:
+            instance._blocking_reason = comment
+        return super().update(instance, validated_data)
 
 
 class AcceptAISuggestionSerializer(serializers.Serializer):
