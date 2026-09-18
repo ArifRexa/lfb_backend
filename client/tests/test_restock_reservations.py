@@ -8,11 +8,12 @@ import pandas as pd
 from django.test import TestCase
 from django.utils import timezone
 from rest_framework import status
+from rest_framework.exceptions import ValidationError
 from rest_framework.test import APITestCase
 
 import project.serializers  # noqa: F401
 from client.constants import RestockRejectReasonChoices, RestockSuggestionStatusChoices
-from client.models import OrderItem, RestockSuggestion, RestockSuggestionItem
+from client.models import Order, OrderItem, RestockSuggestion, RestockSuggestionItem
 from client.services.hattie_b import (
     DEFICIT_DF_COLUMNS,
     create_restock_suggestions_from_pmix_data,
@@ -20,6 +21,8 @@ from client.services.hattie_b import (
 )
 from client.services.restock_suggestion import (
     create_co_order_from_restock_suggestion,
+    create_restock_order_task_from_co,
+    format_restock_week_label,
     refresh_restock_suggestion_items,
     upsert_restock_items,
 )
@@ -65,6 +68,10 @@ def _ensure_jacqueline():
 
 def _ensure_katie():
     _ensure_staff_user("katie@wearelfb.com", "katie", "Katie")
+
+
+def _ensure_will():
+    _ensure_staff_user("will@wearelfb.com", "will", "Will")
 
 
 def _make_client_user(name="RestockClient"):
@@ -410,6 +417,7 @@ class CreateCoOrderFromRestockSuggestionTests(TestCase):
     def setUp(self):
         _ensure_jacqueline()
         _ensure_katie()
+        _ensure_will()
         self.client_user = _make_client_user()
         self.active_product = _make_product(self.client_user, name="Active Product")
         self.inactive_product = _make_product(self.client_user, name="Inactive Product")
@@ -423,12 +431,7 @@ class CreateCoOrderFromRestockSuggestionTests(TestCase):
             ],
         )
 
-    @patch("client.services.restock_suggestion.create_packing_slip_file")
-    def test_skips_inactive_items_with_quantity_accepted(self, mock_packing_slip):
-        from django.core.files.base import ContentFile
-
-        mock_packing_slip.return_value = ContentFile(b"pdf", name="slip.pdf")
-
+    def test_skips_inactive_items_with_quantity_accepted(self):
         order = create_co_order_from_restock_suggestion(self.suggestion)
 
         self.assertIsNotNone(order)
@@ -436,6 +439,59 @@ class CreateCoOrderFromRestockSuggestionTests(TestCase):
         self.assertEqual(items.count(), 1)
         self.assertEqual(items.first().product_id, self.active_product.pk)
         self.assertEqual(items.first().quantity, 5)
+        self.assertIsNotNone(order.task_id)
+        self.assertEqual(order.task.customer_order_id, order.pk)
+        self.assertIn(self.active_product.name, order.task.description)
+        self.assertIn(
+            format_restock_week_label(self.suggestion.date),
+            order.task.name,
+        )
+        subtask = order.task.subtasks.get()
+        self.assertEqual(subtask.name, "Print Barcode Labels")
+        self.assertEqual(subtask.description, order.task.description)
+        self.assertEqual(subtask.assignee.email, "will@wearelfb.com")
+
+
+class CreateRestockOrderTaskFromCoTests(TestCase):
+    def setUp(self):
+        _ensure_katie()
+        _ensure_will()
+        self.client_user = _make_client_user()
+        self.product = _make_product(self.client_user, name="Catalog Product")
+        self.order = Order.objects.create(
+            client=self.client_user,
+            order_date=timezone.localdate(),
+            custom_items=[{"name": "Uncataloged Hat", "quantity": 2}],
+        )
+        OrderItem.objects.create(
+            order=self.order,
+            product=self.product,
+            quantity=3,
+        )
+
+    def test_attaches_task_from_existing_order_items(self):
+        task = create_restock_order_task_from_co(self.order)
+
+        self.order.refresh_from_db()
+        self.assertEqual(self.order.task_id, task.pk)
+        self.assertEqual(task.customer_order_id, self.order.pk)
+        self.assertIn(self.product.name, task.description)
+        self.assertIn("Uncataloged Hat", task.description)
+        self.assertIn(
+            format_restock_week_label(self.order.order_date),
+            task.name,
+        )
+        subtask = task.subtasks.get()
+        self.assertEqual(subtask.name, "Print Barcode Labels")
+        self.assertEqual(subtask.description, task.description)
+        self.assertEqual(subtask.assignee.email, "will@wearelfb.com")
+
+    def test_rejects_when_order_already_has_a_task(self):
+        create_restock_order_task_from_co(self.order)
+
+        with self.assertRaises(ValidationError) as caught:
+            create_restock_order_task_from_co(self.order)
+        self.assertEqual(str(caught.exception.detail[0]), "Order already has a task")
 
 
 class CreateRestockSuggestionReservationTests(TestCase):

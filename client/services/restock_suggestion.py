@@ -11,7 +11,7 @@ from django.conf import settings
 from django.contrib.contenttypes.models import ContentType
 from django.core import signing
 from django.db import transaction
-from django.db.models import Q, QuerySet, Sum
+from django.db.models import Q, Sum
 from django.utils import timezone
 from environs import Env
 from rest_framework.exceptions import ValidationError
@@ -31,7 +31,7 @@ from inventory.models import Product
 from library.constants import AssetTypeChoices, FileTypeChoices
 from library.models import Asset
 from project.models import Project, Task, TaskAsset
-from user.lookups import get_katie_user
+from user.lookups import get_katie_user, get_will_user
 from user.models import ClientUser
 
 env = Env()
@@ -455,6 +455,65 @@ def _get_restock_project(client: ClientUser) -> Project:
     return restock_project
 
 
+def _build_restock_order_task_description(order: COrder) -> str:
+    rows = [
+        "<table id='order-products'>",
+        "<tr><th>Product</th><th>SKU</th><th>Quantity</th></tr>",
+    ]
+    for item in order.items.select_related("product").all():
+        product = item.product
+        rows.append(
+            "<tr>"
+            f"<td>{escape(product.name)}</td>"
+            f"<td>{escape(product.sku or '')}</td>"
+            f"<td>{item.quantity}</td>"
+            "</tr>"
+        )
+    custom_items = order.custom_items or []
+    if custom_items:
+        parsed = CustomItemListSchema.model_validate(custom_items)
+        rows.append('<tr><td colspan="3">&nbsp;</td></tr>')
+        rows.append(
+            '<tr><td colspan="3"><em>These products are not in the system:</em></td></tr>'
+        )
+        for item in parsed:
+            rows.append(
+                f"<tr><td>{escape(item.name)}</td><td></td>"
+                f"<td>{item.quantity}</td></tr>"
+            )
+    rows.append("</table>")
+    return "".join(rows)
+
+
+@transaction.atomic
+def _create_restock_task_for_order(order: COrder, *, week_date) -> Task:
+    if order.task_id:
+        raise ValidationError("Order already has a task")
+
+    restock_project = _get_restock_project(order.client)
+    task = Task.objects.create(
+        project=restock_project,
+        name=(
+            f"Restock: {format_restock_week_label(week_date)}-{order.client.name}"
+        ),
+        description=_build_restock_order_task_description(order),
+        assignee=get_katie_user(),  # Manually Assign to Katie
+        customer_order=order,
+    )
+    Task.objects.create(
+        project=restock_project,
+        parent=task,
+        name="Print Barcode Labels",
+        description=task.description,
+        assignee=get_will_user(),
+        customer_order=order,
+    )
+    order.task = task
+    order.project = restock_project
+    order.save(update_fields=["task", "project"])
+    return task
+
+
 @transaction.atomic
 def create_co_order_from_restock_suggestion(
     restock_suggestion: RestockSuggestion,
@@ -514,49 +573,13 @@ def create_co_order_from_restock_suggestion(
     if not quantities_by_product and not unmatched_items:
         return None
 
-    restock_project = _get_restock_project(client)
-
-    description_rows = [
-        "<table id='order-products'>",
-        "<tr><th>Product</th><th>SKU</th><th>Quantity</th></tr>",
-    ]
-    for product_id, quantity in quantities_by_product.items():
-        product = products_by_id[product_id]
-        description_rows.append(
-            "<tr>"
-            f"<td>{escape(product.name)}</td>"
-            f"<td>{escape(product.sku or '')}</td>"
-            f"<td>{quantity}</td>"
-            "</tr>"
-        )
-    if unmatched_items:
-        description_rows.append('<tr><td colspan="3">&nbsp;</td></tr>')
-        description_rows.append(
-            '<tr><td colspan="3"><em>These products are not in the system:</em></td></tr>'
-        )
-        for item in unmatched_items:
-            description_rows.append(
-                f"<tr><td>{escape(item['name'])}</td><td></td>"
-                f"<td>{item['quantity']}</td></tr>"
-            )
-    description_rows.append("</table>")
-
-    task = Task.objects.create(
-        project=restock_project,
-        name=f"Restock: {format_restock_week_label(restock_suggestion.date)}-{client.name}",
-        description="".join(description_rows),
-        assignee=get_katie_user(),  # Manually Assign to Katie
-    )
-
     corder = COrder(
         client=client,
         order_date=timezone.localdate(),
-        task=task,
         custom_items=unmatched_items,
         is_restock_order=True,
     )
     corder.save()
-    Task.objects.filter(pk=task.pk).update(customer_order=corder)
     co_items = []
     for product_id, quantity in quantities_by_product.items():
         product = products_by_id[product_id]
@@ -572,77 +595,12 @@ def create_co_order_from_restock_suggestion(
             )
         )
     COItem.objects.bulk_create(co_items)
-
-    # packing_slip_file = create_pick_list_file(corder)
-    # asset = Asset.objects.create(
-    #     file=packing_slip_file,
-    #     asset_type=AssetTypeChoices.TASK_ATTACHMENT,
-    #     file_type=FileTypeChoices.DOCUMENT,
-    #     content_type=ContentType.objects.get_for_model(task),
-    #     object_id=task.pk,
-    #     details=f"Packing slip for {corder.code}",
-    #     tags=["packing_slip", corder.code],
-    # )
-    # TaskAsset.objects.create(task=task, asset=asset)
-
+    _create_restock_task_for_order(corder, week_date=restock_suggestion.date)
     return corder
 
 
-def create_restock_order_task_from_co(order: COrder):
-    if order.task:
-        raise ValidationError("Order already has a task")
-
-    restock_project = _get_restock_project(order.client)
-    description_rows = [
-        "<table id='order-products'>",
-        "<tr><th>Product</th><th>SKU</th><th>Quantity</th></tr>",
-    ]
-    order_items: QuerySet[COItem] = order.items.all()
-    custom_items = order.custom_items
-
-    for item in order_items:
-        description_rows.append(
-            "<tr>"
-            f"<td>{escape(item.product.name)}</td>"
-            f"<td>{escape(item.product.sku or '')}</td>"
-            f"<td>{item.quantity}</td>"
-            "</tr>"
-        )
-    if custom_items:
-        custom_items = CustomItemListSchema.model_validate(custom_items)
-        description_rows.append('<tr><td colspan="3">&nbsp;</td></tr>')
-        description_rows.append(
-            '<tr><td colspan="3"><em>These products are not in the system:</em></td></tr>'
-        )
-        for item in custom_items:
-            description_rows.append(
-                f"<tr><td>{escape(item.display_name) + ' (' + item.name + ')' if item.name else ''}</td><td></td>"
-                f"<td>{item.quantity}</td></tr>"
-            )
-    description_rows.append("</table>")
-    task = Task.objects.create(
-        project=restock_project,
-        name=f"Restock: {format_restock_week_label(order.order_date)}-{order.client.name}",
-        description="".join(description_rows),
-        assignee=get_katie_user(),  # Manually Assign to Katie,
-        customer_order=order,
-    )
-    order.task = task
-    order.save(update_fields=["task"])
-
-    # packing_slip_file = create_pick_list_file(order)
-    # asset = Asset.objects.create(
-    #     file=packing_slip_file,
-    #     asset_type=AssetTypeChoices.TASK_ATTACHMENT,
-    #     file_type=FileTypeChoices.DOCUMENT,
-    #     content_type=ContentType.objects.get_for_model(task),
-    #     object_id=task.pk,
-    #     details=f"Packing slip for {order.code}",
-    #     tags=["packing_slip", order.code],
-    # )
-    # TaskAsset.objects.create(task=task, asset=asset)
-
-    return task
+def create_restock_order_task_from_co(order: COrder) -> Task:
+    return _create_restock_task_for_order(order, week_date=order.order_date)
 
 
 def _inventory_map_for_items(items: list[RestockSuggestionItem]) -> dict[int, dict]:
