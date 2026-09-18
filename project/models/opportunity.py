@@ -78,6 +78,14 @@ class Opportunity(CodeModelMixin):
     )
 
     # Stakeholders
+    assigned_pm = models.ForeignKey(
+        "user.User",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="pm_opportunities",
+        help_text="PM assigned automatically when opportunity intake is completed",
+    )
     stakeholders = models.ManyToManyField(
         "user.User",
         blank=True,
@@ -149,6 +157,15 @@ class Opportunity(CodeModelMixin):
             models.Index(fields=["client", "-created_at"]),
             models.Index(fields=["status", "-created_at"]),
         ]
+
+    def save(self, *args, **kwargs):
+        if self._state.adding:
+            from project.services.opportunity_routing import resolve_opportunity_pm
+
+            if self.opportunity_type == "merch":
+                self.opportunity_type = OpportunityTypeChoices.MERCHANDISE
+            self.assigned_pm = resolve_opportunity_pm(self.opportunity_type)
+        return super().save(*args, **kwargs)
 
     def __str__(self):
         return f"OPP-{self.code} — {self.title[:50]}"

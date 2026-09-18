@@ -50,6 +50,8 @@ class WorkloadViewSet(BaseModelViewSet):
         description=(
             "Returns per-member capacity, utilisation, and scheduled/unscheduled "
             "tasks for the requested date range.\n\n"
+            "**Dates:** `start_date` / `end_date` optional — omit both to use "
+            "the current ISO week (Mon–Sun).\n\n"
             "**Utilisation formula:** `sum(estimated_hours) ÷ effective_period_capacity`\n\n"
             "**Status bands:**\n"
             "- `under` — < 60 %\n"
@@ -60,6 +62,13 @@ class WorkloadViewSet(BaseModelViewSet):
             "`total_estimated_hours` (sum of children).\n\n"
             "**Synthetic start:** tasks with only `due_at` get a visual start "
             "derived from `due_at − ceil(estimated_hours / 6)` workdays.\n\n"
+            "**Pipeline (`include_pipeline=true`):** QUALIFIED / "
+            "PROPOSAL_REQUESTED Opportunities with `estimated_project_hours` "
+            "are attached as `pipeline_tasks` per stakeholder (hours split "
+            "evenly). Active utilisation is unchanged; what-if fields "
+            "`pipeline_hours`, `utilization_with_pipeline_pct`, and "
+            "`status_with_pipeline` are added. Unassigned pipeline items "
+            "appear under `summary.unassigned_pipeline`.\n\n"
             "**Access:** Owner, Project Manager, Admin, Super Admin."
         ),
         parameters=[
@@ -112,5 +121,6 @@ class WorkloadViewSet(BaseModelViewSet):
                 period_end=params["end_date"],
                 sort_by=params["sort_by"],
                 group_by=params["group_by"],
+                include_pipeline=params.get("include_pipeline", False),
             )
         )

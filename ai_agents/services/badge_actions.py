@@ -828,6 +828,7 @@ def apply_option(badge, option_key: str, args: Dict[str, Any]) -> Tuple[bool, Di
                 badge.resolve(
                     method="human",
                     note=f"option={option_key}; result={result}",
+                    manual_dismiss=bool(matched.get("manual_dismiss", False)),
                 )
         return True, result, ""
     except Exception as exc:

@@ -336,6 +336,8 @@ class ProjectProposalStatusChoices(models.TextChoices):
 
 class OpportunityTypeChoices(models.TextChoices):
     MERCHANDISE = "merchandise", "Merchandise"
+    RESTOCK = "restock", "Restock"
+    PRODUCTION = "production", "Production"
     DESIGN = "design", "Design"
     PRINT = "print", "Print"
     BRANDING = "branding", "Branding"
@@ -411,3 +413,11 @@ class TaskComplexityChoices(models.TextChoices):
     SIMPLE  = "simple",  "Simple"
     MEDIUM  = "medium",  "Medium"
     COMPLEX = "complex", "Complex"
+
+
+class TaskPlanFeedbackActionChoices(models.TextChoices):
+    APPROVED = "approved", "Approved"  # PM accepted AI suggestion as-is
+    EDITED = "edited", "Edited"  # PM changed hours, assignee, or order
+    SKIPPED = "skipped", "Skipped"  # PM removed this task from the plan
+    REJECTED = "rejected", "Rejected"  # PM disagreed with the task entirely
+    REORDERED = "reordered", "Reordered"  # PM only changed the sequence

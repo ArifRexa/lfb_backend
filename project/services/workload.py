@@ -2,7 +2,7 @@
 Workload / swimlane computation service — Throttle.
 
 Public surface:
-  build_team_swimlane(users, period_start, period_end, sort_by, group_by) -> dict
+  build_team_swimlane(..., include_pipeline=False) -> dict
   summarize_user_workload(user, period_start, period_end) -> dict
 """
 
@@ -16,8 +16,12 @@ from decimal import Decimal
 from django.db.models import Prefetch, Q
 from django.utils import timezone
 
-from project.constants import TaskStatusChoices, TaskTypeChoices
-from project.models import Task
+from project.constants import (
+    OpportunityStatusChoices,
+    TaskStatusChoices,
+    TaskTypeChoices,
+)
+from project.models import Opportunity, Task
 from project.task_vertical import vertical_role_map
 
 
@@ -438,23 +442,128 @@ def _build_vertical_groups(members: list[dict]) -> list[dict]:
     return groups
 
 
+def _serialise_pipeline_item(opp: Opportunity, share: Decimal) -> dict:
+    """Serialise an Opportunity as a pipeline bar for the swimlane."""
+    client = getattr(opp, "client", None)
+    target = _to_date(opp.target_date)
+    total = Decimal(str(opp.estimated_project_hours or 0))
+    return {
+        "id": opp.pk,
+        "name": opp.title,
+        "opportunity_code": opp.full_code,
+        "status": opp.status,
+        "estimated_hours": float(share.quantize(Decimal("0.1"))),
+        "total_estimated_hours": float(total.quantize(Decimal("0.1"))),
+        "target_date": target.isoformat() if target else None,
+        "client": (
+            {"id": client.pk, "name": client.name}
+            if client is not None
+            else None
+        ),
+        "is_pipeline": True,
+        "is_projected": False,
+    }
+
+
+def fetch_pipeline_opportunities(
+    period_start: date,
+    period_end: date,
+) -> list[Opportunity]:
+    """
+    QUALIFIED / PROPOSAL_REQUESTED opportunities with estimated hours.
+
+    Included when target_date is null or falls within [period_start, period_end].
+    """
+    return list(
+        Opportunity.objects.filter(
+            status__in=[
+                OpportunityStatusChoices.QUALIFIED,
+                OpportunityStatusChoices.PROPOSAL_REQUESTED,
+            ],
+            estimated_project_hours__isnull=False,
+            estimated_project_hours__gt=0,
+        )
+        .filter(Q(target_date__isnull=True) | Q(
+            target_date__gte=period_start,
+            target_date__lte=period_end,
+        ))
+        .select_related("client")
+        .prefetch_related("stakeholders")
+        .order_by("target_date", "id")
+    )
+
+
+def _attach_pipeline_to_members(
+    members: list[dict],
+    user_ids: set[int],
+    period_start: date,
+    period_end: date,
+) -> tuple[list[dict], list[dict], Decimal]:
+    """
+    Attach pipeline_tasks + what-if capacity fields to each member.
+
+    Returns (members, unassigned_pipeline, total_pipeline_hours_on_lanes).
+    """
+    opportunities = fetch_pipeline_opportunities(period_start, period_end)
+    pipeline_by_user: dict[int, list[dict]] = {uid: [] for uid in user_ids}
+    pipeline_hours_by_user: dict[int, Decimal] = defaultdict(lambda: Decimal("0"))
+    unassigned: list[dict] = []
+    total_pipeline = Decimal("0")
+
+    for opp in opportunities:
+        total = Decimal(str(opp.estimated_project_hours))
+        stakeholder_ids = [
+            s.pk for s in opp.stakeholders.all() if s.pk in user_ids
+        ]
+        if not stakeholder_ids:
+            unassigned.append(_serialise_pipeline_item(opp, total))
+            continue
+
+        share = (total / Decimal(str(len(stakeholder_ids)))).quantize(Decimal("0.1"))
+        item = _serialise_pipeline_item(opp, share)
+        for uid in stakeholder_ids:
+            pipeline_by_user[uid].append(item)
+            pipeline_hours_by_user[uid] += share
+            total_pipeline += share
+
+    for member in members:
+        uid = member["user"]["id"]
+        pipe_hours = pipeline_hours_by_user.get(uid, Decimal("0"))
+        period_hours = Decimal(str(member["capacity"]["period_hours"]))
+        assigned = Decimal(str(member["capacity"]["estimated_assigned_hours"]))
+        with_pipeline = assigned + pipe_hours
+        pct_with = (
+            (with_pipeline / period_hours * Decimal("100")).quantize(Decimal("0.1"))
+            if period_hours > 0
+            else Decimal("0")
+        )
+        member["pipeline_tasks"] = pipeline_by_user.get(uid, [])
+        member["capacity"]["pipeline_hours"] = float(pipe_hours.quantize(Decimal("0.1")))
+        member["capacity"]["utilization_with_pipeline_pct"] = float(pct_with)
+        member["capacity"]["status_with_pipeline"] = _status_from_pct(pct_with)
+
+    return members, unassigned, total_pipeline
+
+
 def build_team_swimlane(
     users: list,
     period_start: date,
     period_end: date,
     sort_by: str = "utilization",
     group_by: str = "person",
+    include_pipeline: bool = False,
 ) -> dict:
     """
     Build the full team-swimlane payload.
 
     Parameters
     ----------
-    users       : list of User instances (already filtered by role / user_ids)
-    period_start: inclusive start date
-    period_end  : inclusive end date
-    sort_by     : "utilization" | "name" | "role"
-    group_by    : "person" | "client" | "vertical"
+    users            : list of User instances (already filtered by role / user_ids)
+    period_start     : inclusive start date
+    period_end       : inclusive end date
+    sort_by          : "utilization" | "name" | "role"
+    group_by         : "person" | "client" | "vertical"
+    include_pipeline : when True, attach pipeline Opportunities as what-if bars
 
     Returns
     -------
@@ -473,7 +582,14 @@ def build_team_swimlane(
         for user in users
     ]
 
-    # Sort person lanes
+    unassigned_pipeline: list[dict] = []
+    total_pipeline_hours = Decimal("0")
+    if include_pipeline:
+        members, unassigned_pipeline, total_pipeline_hours = _attach_pipeline_to_members(
+            members, user_ids, period_start, period_end
+        )
+
+    # Sort person lanes (active utilisation — unchanged by pipeline)
     if sort_by == "utilization":
         members.sort(key=lambda m: m["capacity"]["utilization_pct"], reverse=True)
     elif sort_by == "name":
@@ -499,6 +615,26 @@ def build_team_swimlane(
         if key in status_counts:
             status_counts[key] += 1
 
+    summary = {
+        "total_capacity_hours": round(total_capacity, 1),
+        "total_assigned_hours": round(total_assigned, 1),
+        "overall_utilization_pct": overall_pct,
+        **status_counts,
+    }
+
+    if include_pipeline:
+        count_overloaded_with_pipeline = sum(
+            1
+            for m in members
+            if m["capacity"].get("status_with_pipeline") == "overloaded"
+        )
+        summary["include_pipeline"] = True
+        summary["total_pipeline_hours"] = float(
+            total_pipeline_hours.quantize(Decimal("0.1"))
+        )
+        summary["count_overloaded_with_pipeline"] = count_overloaded_with_pipeline
+        summary["unassigned_pipeline"] = unassigned_pipeline
+
     payload = {
         "period": {
             "start_date": period_start.isoformat(),
@@ -508,12 +644,7 @@ def build_team_swimlane(
         "group_by": group_by,
         "sort_by": sort_by,
         "members": members,
-        "summary": {
-            "total_capacity_hours": round(total_capacity, 1),
-            "total_assigned_hours": round(total_assigned, 1),
-            "overall_utilization_pct": overall_pct,
-            **status_counts,
-        },
+        "summary": summary,
     }
 
     if group_by == "client":
