@@ -2,13 +2,13 @@ from django.db.models import F
 from django.db.models.functions import Concat, Lower
 from django.db.models.functions.text import Value
 from django.utils.decorators import method_decorator
-from django.views.decorators.cache import cache_page
 from django.views.decorators.vary import vary_on_headers
 from rest_framework import decorators, parsers, response
 from rest_framework.authentication import TokenAuthentication
 from rest_framework_simplejwt.authentication import JWTAuthentication
 
 from app.utils.views import BaseModelViewSet
+from user.cache import cache_clients_list
 from user.constants import UserRoleChoices
 from user.filters import UserFilterSet
 from user.models import User
@@ -122,7 +122,7 @@ class UserViewSet(BaseModelViewSet):
         serializer = self.get_serializer(page, many=True)
         return self.get_paginated_response(serializer.data)
 
-    @method_decorator(cache_page(60 * 5))
+    @method_decorator(cache_clients_list)
     @decorators.action(
         methods=["get"],
         detail=False,
