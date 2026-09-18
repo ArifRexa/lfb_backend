@@ -14,6 +14,7 @@ from rest_framework.test import APITestCase
 import project.serializers  # noqa: F401
 from client.constants import RestockRejectReasonChoices, RestockSuggestionStatusChoices
 from client.models import Order, OrderItem, RestockSuggestion, RestockSuggestionItem
+from client.serializers.order import OrderSerializer
 from client.services.hattie_b import (
     DEFICIT_DF_COLUMNS,
     create_restock_suggestions_from_pmix_data,
@@ -42,6 +43,7 @@ from inventory.services.reservation import (
     set_reserved_quantity,
     sync_restock_item_reservations,
 )
+from project.models import Task
 from user.constants import UserRoleChoices
 from user.models import User
 
@@ -485,6 +487,45 @@ class CreateRestockOrderTaskFromCoTests(TestCase):
         self.assertEqual(subtask.name, "Print Barcode Labels")
         self.assertEqual(subtask.description, task.description)
         self.assertEqual(subtask.assignee.email, "will@wearelfb.com")
+
+    def test_updating_co_items_refreshes_order_products_table(self):
+        task = create_restock_order_task_from_co(self.order)
+        other = Task.objects.create(
+            project=task.project,
+            parent=task,
+            name="Other notes",
+            description="Keep me",
+            customer_order=self.order,
+        )
+        item = self.order.items.get()
+
+        serializer = OrderSerializer(
+            instance=self.order,
+            data={
+                "items": [
+                    {
+                        "id": item.pk,
+                        "product": self.product.pk,
+                        "quantity": 9,
+                    }
+                ],
+                "custom_items": [{"name": "New Custom", "quantity": 4}],
+            },
+            partial=True,
+        )
+        self.assertTrue(serializer.is_valid(), serializer.errors)
+        serializer.save()
+
+        task.refresh_from_db()
+        subtask = task.subtasks.get(name="Print Barcode Labels")
+        other.refresh_from_db()
+        disclaimer = "Updating CO items updates this table."
+        self.assertIn(">9<", task.description)
+        self.assertIn("New Custom", task.description)
+        self.assertNotIn("Uncataloged Hat", task.description)
+        self.assertIn(disclaimer, task.description)
+        self.assertEqual(subtask.description, task.description)
+        self.assertEqual(other.description, "Keep me")
 
     def test_rejects_when_order_already_has_a_task(self):
         create_restock_order_task_from_co(self.order)

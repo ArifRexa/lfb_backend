@@ -6,6 +6,7 @@ from rest_framework import serializers
 
 from app.utils.serializers import BaseModelSerializer
 from client.models import Order, OrderItem
+from client.services.restock_suggestion import sync_order_products_table
 from inventory.serializers import MiniProductSerializer
 from inventory.services.reservation import sync_co_item_reservations
 from project.models import Task
@@ -214,6 +215,7 @@ class OrderSerializer(BaseModelSerializer):
 
         if task:
             Task.objects.filter(pk=task.pk).update(customer_order=order)
+        sync_order_products_table(order)
 
         return order
 
@@ -226,6 +228,7 @@ class OrderSerializer(BaseModelSerializer):
 
         if task and task.customer_order_id != instance.pk:
             Task.objects.filter(pk=task.pk).update(customer_order=instance)
+        sync_order_products_table(instance)
         return instance
 
 

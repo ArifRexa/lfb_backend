@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 from collections import defaultdict
 from datetime import timedelta
 from html import escape
@@ -481,8 +482,36 @@ def _build_restock_order_task_description(order: COrder) -> str:
                 f"<tr><td>{escape(item.name)}</td><td></td>"
                 f"<td>{item.quantity}</td></tr>"
             )
+    rows.append(
+        "<tr><td colspan=\"3\"><em>Updating CO items updates this table.</em></td></tr>"
+    )
     rows.append("</table>")
     return "".join(rows)
+
+
+ORDER_PRODUCTS_TABLE_RE = re.compile(
+    r"<table\s+id=['\"]order-products['\"][\s\S]*?</table>",
+    re.IGNORECASE,
+)
+
+
+def sync_order_products_table(order: COrder) -> None:
+    """Replace the order-products table on the linked task and matching subtasks."""
+    if not order.task_id:
+        return
+    task = order.task
+    table_html = _build_restock_order_task_description(order)
+    for candidate in [task, *task.subtasks.all()]:
+        description = candidate.description or ""
+        if not ORDER_PRODUCTS_TABLE_RE.search(description):
+            continue
+        new_description = ORDER_PRODUCTS_TABLE_RE.sub(
+            lambda _: table_html, description, count=1
+        )
+        if new_description == description:
+            continue
+        candidate.description = new_description
+        candidate.save(update_fields=["description", "description_text"])
 
 
 @transaction.atomic
@@ -493,9 +522,7 @@ def _create_restock_task_for_order(order: COrder, *, week_date) -> Task:
     restock_project = _get_restock_project(order.client)
     task = Task.objects.create(
         project=restock_project,
-        name=(
-            f"Restock: {format_restock_week_label(week_date)}-{order.client.name}"
-        ),
+        name=(f"Restock: {format_restock_week_label(week_date)}-{order.client.name}"),
         description=_build_restock_order_task_description(order),
         assignee=get_katie_user(),  # Manually Assign to Katie
         customer_order=order,
