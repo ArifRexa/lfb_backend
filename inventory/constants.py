@@ -16,6 +16,7 @@ class ReservationStatusChoices(models.TextChoices):
     ACTIVE = "active", "Active"
     RELEASED = "released", "Released"
     FULFILLED = "fulfilled", "Fulfilled"
+    REJECTED = "rejected", "Rejected"
 
 
 SHIRT_SIZE_RANKS = [

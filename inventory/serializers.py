@@ -786,6 +786,15 @@ class InventoryReservationSerializer(BaseModelSerializer):
         return None
 
 
+class IncomingReservationAcceptSerializer(serializers.Serializer):
+    """Optional quantity for accepting an incoming reservation.
+
+    Omit ``quantity`` to accept the full remaining amount.
+    """
+
+    quantity = serializers.IntegerField(required=False, min_value=1)
+
+
 class InventoryReservationMiniSerializer(BaseModelSerializer):
     location = LocationSerializer(source="inventory_location.location", read_only=True)
     representor_serializers = {

@@ -56,6 +56,7 @@ from inventory.models import (
 )
 from inventory.serializers import (
     FinishedProductSerializer,
+    IncomingReservationAcceptSerializer,
     InventoryLocationSerializer,
     InventoryReservationSerializer,
     ListFinishedProductSerializer,
@@ -68,6 +69,7 @@ from inventory.serializers import (
     ShopifyLocationSerializer,
     ShopifyLocationSyncSerializer,
 )
+from inventory.services import reservation as reservation_service
 from purchase_order.integrations.ssactivewear import (
     get_product_info_from_url as get_sns_product_info_from_url,
 )
@@ -727,10 +729,11 @@ class InventoryLocationViewSet(BaseModelViewSet):
 
 
 class InventoryReservationViewSet(BaseModelViewSet):
-    """Read-only ledger of location-level holds (restock / CO) and PO incoming.
+    """Ledger of location-level holds (restock / CO) and PO incoming.
 
     Rows are created and closed by the reservation service as suggestions,
     customer orders, and purchase orders move through their lifecycles.
+    POST is limited to accept/reject of active incoming (PO) rows.
     """
 
     serializer_class = InventoryReservationSerializer
@@ -741,7 +744,7 @@ class InventoryReservationViewSet(BaseModelViewSet):
         "customer_order_item__order",
         "purchase_order_item__order",
     ).all()
-    http_method_names = ["get"]
+    http_method_names = ["get", "post"]  # post is only for accept/reject
     filterset_class = InventoryReservationFilterSet
     search_fields = [
         "product__name",
@@ -759,6 +762,49 @@ class InventoryReservationViewSet(BaseModelViewSet):
         "updated_at",
         "released_at",
     ]
+
+    def create(self, request, *args, **kwargs):
+        return self.http_method_not_allowed(request, *args, **kwargs)
+
+    @extend_schema(
+        request=IncomingReservationAcceptSerializer,
+        responses={200: InventoryReservationSerializer},
+        description=(
+            "Accept an active incoming (PO) reservation: add the quantity to "
+            "on-hand at the reserved location and mark it received on the PO line. "
+            "Omit quantity to accept the full remaining amount."
+        ),
+    )
+    @action(detail=True, methods=["post"], url_path="accept-incoming")
+    def accept_incoming(self, request, *args, **kwargs):
+        reservation = self.get_object()
+        serializer = IncomingReservationAcceptSerializer(data=request.data or {})
+        serializer.is_valid(raise_exception=True)
+        try:
+            reservation = reservation_service.accept_incoming(
+                reservation,
+                quantity=serializer.validated_data.get("quantity"),
+            )
+        except ValueError as exc:
+            raise ValidationError({"detail": str(exc)}) from exc
+        return Response(self.get_serializer(reservation).data)
+
+    @extend_schema(
+        request=None,
+        responses={200: InventoryReservationSerializer},
+        description=(
+            "Reject an active incoming (PO) reservation. Deactivates the row "
+            "without adding on-hand."
+        ),
+    )
+    @action(detail=True, methods=["post"], url_path="reject-incoming    ")
+    def reject_incoming(self, request, *args, **kwargs):
+        reservation = self.get_object()
+        try:
+            reservation = reservation_service.reject_incoming(reservation)
+        except ValueError as exc:
+            raise ValidationError({"detail": str(exc)}) from exc
+        return Response(self.get_serializer(reservation).data)
 
 
 def _own_company_q(user) -> Q:
