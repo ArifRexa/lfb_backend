@@ -12,7 +12,7 @@ from django.conf import settings
 from django.contrib.contenttypes.models import ContentType
 from django.core import signing
 from django.db import transaction
-from django.db.models import Q, Sum
+from django.db.models import Case, F, IntegerField, Q, Sum, Value, When
 from django.utils import timezone
 from environs import Env
 from rest_framework.exceptions import ValidationError
@@ -28,6 +28,7 @@ from client.models import OrderItem as COItem
 from client.models import RestockSuggestion, RestockSuggestionItem
 from client.schemas import CustomItemListSchema, CustomItemSchema
 from client.services.packing_slip import create_pick_list_file
+from inventory.constants import shirt_size_order_whens, shirt_size_stripped_name
 from inventory.models import Product
 from library.constants import AssetTypeChoices, FileTypeChoices
 from library.models import Asset
@@ -461,11 +462,34 @@ def _build_restock_order_task_description(order: COrder) -> str:
         "<table id='order-products'>",
         "<tr><th>Product</th><th>SKU</th><th>Quantity</th></tr>",
     ]
-    for item in order.items.select_related("product").all():
+    items = (
+        COItem.objects.filter(order=order)
+        .select_related("product")
+        .alias(
+            _name=Case(
+                When(
+                    product__display_name=Value(""),
+                    then=F("product__name"),
+                ),
+                default=F("product__display_name"),
+            ),
+        )
+        .annotate(
+            _sort_name=shirt_size_stripped_name("_name"),
+            size_rank=Case(
+                *shirt_size_order_whens("_name", match_suffix=True),
+                *shirt_size_order_whens("product__parent__name"),
+                default=Value(100),
+                output_field=IntegerField(),
+            ),
+        )
+        .order_by("_sort_name", "size_rank")
+    )
+    for item in items:
         product = item.product
         rows.append(
             "<tr>"
-            f"<td>{escape(product.name)}</td>"
+            f"<td>{escape(product.display_name or product.name)}</td>"
             f"<td>{escape(product.sku or '')}</td>"
             f"<td>{item.quantity}</td>"
             "</tr>"
@@ -483,7 +507,7 @@ def _build_restock_order_task_description(order: COrder) -> str:
                 f"<td>{item.quantity}</td></tr>"
             )
     rows.append(
-        "<tr><td colspan=\"3\"><em>Updating CO items updates this table.</em></td></tr>"
+        '<tr><td colspan="3"><em>Updating CO items updates this table.</em></td></tr>'
     )
     rows.append("</table>")
     return "".join(rows)

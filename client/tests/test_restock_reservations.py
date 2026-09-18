@@ -488,6 +488,19 @@ class CreateRestockOrderTaskFromCoTests(TestCase):
         self.assertEqual(subtask.description, task.description)
         self.assertEqual(subtask.assignee.email, "will@wearelfb.com")
 
+    def test_order_products_table_sorts_catalog_rows_by_size(self):
+        large = _make_product(self.client_user, name="Alpha Shirt / L")
+        small = _make_product(self.client_user, name="Alpha Shirt / S")
+        OrderItem.objects.create(order=self.order, product=large, quantity=1)
+        OrderItem.objects.create(order=self.order, product=small, quantity=1)
+
+        task = create_restock_order_task_from_co(self.order)
+
+        self.assertLess(
+            task.description.index("Alpha Shirt / S"),
+            task.description.index("Alpha Shirt / L"),
+        )
+
     def test_updating_co_items_refreshes_order_products_table(self):
         task = create_restock_order_task_from_co(self.order)
         other = Task.objects.create(
