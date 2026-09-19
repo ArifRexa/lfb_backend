@@ -134,10 +134,63 @@ def _apply_estimation_signals(
     client: Any = None,
 ) -> float:
     """
-    Phase-3 hook. EstimationSignal model is not present in Iteration 1 —
-    identity pass-through until A8 lands.
+    Phase 3 — apply person_velocity and client_multiplier when sample_count >= 5.
+    Revision probability rows are stored but not applied to hours (approved decision).
     """
-    return hours
+    if not task_type or not complexity:
+        return hours
+
+    assignee_id = getattr(assignee, "pk", None) if assignee else None
+    client_id = getattr(client, "pk", None) if client else None
+    if not assignee_id and not client_id:
+        return hours
+
+    from django.db import DatabaseError, transaction
+
+    try:
+        from ai_agents.models import EstimationSignal
+    except ImportError:
+        return hours
+
+    multiplier = 1.0
+    try:
+        with transaction.atomic():
+            if assignee_id:
+                person = (
+                    EstimationSignal.objects.filter(
+                        signal_type="person_velocity",
+                        task_type=task_type,
+                        complexity=complexity,
+                        user_id=assignee_id,
+                        client_id__isnull=True,
+                        sample_count__gte=5,
+                    )
+                    .only("multiplier")
+                    .first()
+                )
+                if person is not None:
+                    multiplier *= float(person.multiplier)
+
+            if client_id:
+                client_row = (
+                    EstimationSignal.objects.filter(
+                        signal_type="client_multiplier",
+                        task_type=task_type,
+                        complexity=complexity,
+                        client_id=client_id,
+                        user_id__isnull=True,
+                        sample_count__gte=5,
+                    )
+                    .only("multiplier")
+                    .first()
+                )
+                if client_row is not None:
+                    multiplier *= float(client_row.multiplier)
+    except DatabaseError as exc:
+        logger.debug("[estimate_task_hours] signal lookup skipped: %s", exc)
+        return hours
+
+    return float(hours) * multiplier
 
 
 def estimate_task_hours(

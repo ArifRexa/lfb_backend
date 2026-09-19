@@ -17,6 +17,7 @@ from ai_agents.models import (
     BusinessMessage,
     BusinessOperation,
     EstimationBaseline,
+    EstimationSignal,
     WorkflowDraft,
     BravoAuditEvent,
     SystemPromptTemplate,
@@ -330,6 +331,23 @@ class EstimationBaselineAdmin(admin.ModelAdmin):
     list_filter = ["task_type", "complexity"]
     readonly_fields = ["created_at", "updated_at"]
     ordering = ["task_type", "complexity"]
+
+
+@admin.register(EstimationSignal)
+class EstimationSignalAdmin(admin.ModelAdmin):
+    list_display = [
+        "id",
+        "signal_type",
+        "task_type",
+        "complexity",
+        "user_id",
+        "client_id",
+        "multiplier",
+        "sample_count",
+        "last_computed_at",
+    ]
+    list_filter = ["signal_type", "task_type"]
+    ordering = ["signal_type", "task_type", "complexity"]
 
 
 @admin.register(SystemPromptTemplate)

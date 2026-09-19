@@ -43,6 +43,7 @@ TOOLS_REQUIRE_APPROVAL = [
     "link_sender_to_project",
     # Opportunity write operations
     "create_opportunity",
+    "create_opportunity_from_conversation",
     "update_opportunity",
     "convert_opportunity_to_proposal",
     "convert_opportunity_to_project",
@@ -554,6 +555,42 @@ TOOL_FIELD_SCHEMAS = {
         },
         "read_only": ["client_id"],
     },
+    "create_opportunity_from_conversation": {
+        "editable": {
+            "title": {"type": "text", "required": True, "label": "Opportunity Title"},
+            "opportunity_type": {
+                "type": "select",
+                "required": False,
+                "label": "Type",
+                "options": [
+                    {"value": "merchandise", "label": "Merchandise"},
+                    {"value": "design", "label": "Design"},
+                    {"value": "production", "label": "Production"},
+                    {"value": "restock", "label": "Restock"},
+                    {"value": "print", "label": "Print"},
+                    {"value": "branding", "label": "Branding"},
+                    {"value": "website", "label": "Website"},
+                    {"value": "photography", "label": "Photography"},
+                    {"value": "other", "label": "Other"},
+                ],
+            },
+            "scope_summary": {"type": "textarea", "required": False, "label": "Scope Summary"},
+            "vertical": {"type": "text", "required": False, "label": "Vertical"},
+            "urgency": {
+                "type": "select",
+                "required": False,
+                "label": "Urgency",
+                "options": [
+                    {"value": "low", "label": "Low"},
+                    {"value": "normal", "label": "Normal"},
+                    {"value": "high", "label": "High"},
+                    {"value": "urgent", "label": "Urgent"},
+                ],
+            },
+            "notes": {"type": "textarea", "required": False, "label": "Internal Notes"},
+        },
+        "read_only": ["client_id", "conversation_text", "intake_answers"],
+    },
     "update_opportunity": {
         "editable": {
             "status": {
@@ -1051,6 +1088,35 @@ TOOL_FIELD_SCHEMAS = {
                     {"value": "Production Lead", "label": "Production Lead"},
                     {"value": "Junior Production", "label": "Junior Production"},
                     {"value": "Photographer", "label": "Photographer"},
+                ],
+            },
+            "estimated_hours": {
+                "type": "number",
+                "required": False,
+                "label": "Estimated Hours",
+            },
+            "task_type": {
+                "type": "select",
+                "required": False,
+                "label": "Task Type",
+                "options": [
+                    {"value": "production", "label": "Production"},
+                    {"value": "design", "label": "Design"},
+                    {"value": "photography", "label": "Photography"},
+                    {"value": "video_edit", "label": "Video Edit"},
+                    {"value": "warehouse", "label": "Warehouse"},
+                    {"value": "social_post", "label": "Social Post"},
+                    {"value": "system", "label": "System"},
+                ],
+            },
+            "complexity": {
+                "type": "select",
+                "required": False,
+                "label": "Complexity",
+                "options": [
+                    {"value": "simple", "label": "Simple"},
+                    {"value": "medium", "label": "Medium"},
+                    {"value": "complex", "label": "Complex"},
                 ],
             },
         },

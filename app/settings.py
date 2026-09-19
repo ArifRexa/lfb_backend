@@ -433,6 +433,11 @@ CELERY_BEAT_SCHEDULE = {
         "task": "ai_agents.calibrate_estimation_model",
         "schedule": crontab(hour=5, minute=0, day_of_week=1),
     },
+    # Throttle A8: Weekly estimation signals (Monday 5:15 AM CT, after calibration)
+    "compute-estimation-signals": {
+        "task": "ai_agents.compute_estimation_signals",
+        "schedule": crontab(hour=5, minute=15, day_of_week=1),
+    },
     # Throttle B11: Daily utilization overload badge scan (7:30 AM CT)
     "run-utilization-overload-scan": {
         "task": "ai_agents.run_utilization_overload_scan",

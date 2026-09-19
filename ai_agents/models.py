@@ -4,6 +4,8 @@ AI Agents Models
 Database models for storing AI chatbot conversations and sessions.
 """
 
+from decimal import Decimal
+
 from django.contrib.contenttypes.fields import GenericForeignKey
 from django.contrib.contenttypes.models import ContentType
 from django.db import models
@@ -1345,6 +1347,48 @@ class EstimationBaseline(ModelMixin):
         return (
             f"{self.task_type}/{self.complexity}: "
             f"avg={self.average_hours}h (n={self.sample_count})"
+        )
+
+
+class EstimationSignal(ModelMixin):
+    """Throttle A8 — learned multipliers (Phase 3)."""
+
+    class SignalType(models.TextChoices):
+        PERSON_VELOCITY = "person_velocity", "Per-Person Velocity"
+        CLIENT_MULTIPLIER = "client_multiplier", "Client Complexity"
+        REVISION_PROBABILITY = "revision_probability", "Revision Probability"
+
+    signal_type = models.CharField(max_length=32, choices=SignalType.choices)
+    task_type = models.CharField(
+        max_length=32,
+        choices=TaskTypeChoices.choices,
+        null=True,
+        blank=True,
+    )
+    complexity = models.CharField(
+        max_length=16,
+        choices=TaskComplexityChoices.choices,
+        null=True,
+        blank=True,
+    )
+    user_id = models.IntegerField(null=True, blank=True)
+    client_id = models.IntegerField(null=True, blank=True)
+    multiplier = models.DecimalField(max_digits=5, decimal_places=3, default=Decimal("1.000"))
+    sample_count = models.PositiveIntegerField(default=0)
+    last_computed_at = models.DateTimeField()
+
+    class Meta:
+        verbose_name = "Estimation Signal"
+        verbose_name_plural = "Estimation Signals"
+        unique_together = [
+            ("signal_type", "task_type", "complexity", "user_id", "client_id"),
+        ]
+        ordering = ["signal_type", "task_type", "complexity"]
+
+    def __str__(self):
+        return (
+            f"{self.signal_type} {self.task_type}/{self.complexity} "
+            f"m={self.multiplier} n={self.sample_count}"
         )
 
 

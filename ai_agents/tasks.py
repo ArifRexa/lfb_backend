@@ -1493,6 +1493,28 @@ def calibrate_estimation_model_task(self):
 
 
 @shared_task(
+    name="ai_agents.compute_estimation_signals",
+    bind=True,
+    max_retries=2,
+    default_retry_delay=300,
+)
+def compute_estimation_signals_task(self):
+    """Throttle A8: weekly EstimationSignal computation."""
+    from ai_agents.services.estimation_signals import compute_estimation_signals
+
+    result = compute_estimation_signals()
+    logger.info(
+        "Estimation signals — upserted=%s removed=%s person=%s client=%s revision=%s",
+        result["upserted"],
+        result["removed"],
+        result["person_groups"],
+        result["client_groups"],
+        result["revision_groups"],
+    )
+    return result
+
+
+@shared_task(
     name="ai_agents.run_utilization_overload_scan",
     bind=True,
     max_retries=2,

@@ -72,49 +72,24 @@ class CreateOpportunityTool(BaseTool):
         needs_proposal: bool = True,
         notes: str = "",
     ) -> Dict[str, Any]:
-        from project.models import Opportunity
-        from user.models import User
-        from user.constants import UserRoleChoices
+        from project.services.opportunity_intake import create_opportunity_from_intake
 
-        try:
-            client = User.objects.get(id=client_id, role=UserRoleChoices.CLIENT)
-        except User.DoesNotExist:
-            return {"error": f"Client with ID {client_id} not found"}
-
-        opp = Opportunity(
-            client=client,
-            title=title,
-            opportunity_type=opportunity_type,
-            scope_summary=scope_summary,
-            urgency=urgency,
-            source=source,
-            is_net_new=is_net_new,
-            needs_proposal=needs_proposal,
-            notes=notes,
-        )
-        if estimated_budget is not None:
-            opp.estimated_budget = estimated_budget
-        if target_date:
-            from datetime import date as date_type
-            try:
-                opp.target_date = date_type.fromisoformat(target_date)
-            except ValueError:
-                pass
-        opp.save()
-
-        return {
-            "success": True,
-            "opportunity_id": opp.id,
-            "code": opp.full_code,
-            "title": opp.title,
-            "status": opp.status,
-            "client": {"id": client.id, "name": client.name},
-            "assigned_pm": {"id": opp.assigned_pm_id, "name": opp.assigned_pm.name},
-            "message": f"Opportunity {opp.full_code} created successfully.",
-            "_context_update": {
-                "opportunity": {"id": opp.id, "code": opp.full_code, "title": opp.title}
-            },
+        payload = {
+            "client_id": client_id,
+            "title": title,
+            "opportunity_type": opportunity_type,
+            "scope_summary": scope_summary,
+            "urgency": urgency,
+            "source": source,
+            "is_net_new": is_net_new,
+            "needs_proposal": needs_proposal,
+            "notes": notes,
         }
+        if estimated_budget is not None:
+            payload["estimated_budget"] = estimated_budget
+        if target_date:
+            payload["target_date"] = target_date
+        return create_opportunity_from_intake(payload)
 
 
 # =============================================================================

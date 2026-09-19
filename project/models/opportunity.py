@@ -148,6 +148,11 @@ class Opportunity(CodeModelMixin):
         blank=True,
         help_text="Raw markdown/Fireflies input Bravo digested",
     )
+    intake_answers = models.JSONField(
+        default=dict,
+        blank=True,
+        help_text="Structured follow-up Q&A from conversational intake",
+    )
 
     class Meta:
         verbose_name = "Opportunity"

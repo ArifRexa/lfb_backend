@@ -28,6 +28,7 @@ other Bravo workflows.
 
 from __future__ import annotations
 
+from decimal import Decimal, InvalidOperation
 import logging
 from datetime import date, datetime, timedelta
 from typing import Any, Optional
@@ -42,7 +43,7 @@ from ai_agents.task_templates import (
 )
 from ai_agents.tools.project_tools import GetProjectDetailsTool
 from ai_agents.vault.tools import VaultSearchTool
-from project.constants import TaskStatusChoices
+from project.constants import TaskComplexityChoices, TaskStatusChoices, TaskTypeChoices
 from project.models import Project, Task
 
 logger = logging.getLogger(__name__)
@@ -303,7 +304,64 @@ _TASK_KEYS = {
     "dependent_status",
     "section",
     "production_stage",
+    "estimated_hours",
+    "task_type",
+    "complexity",
 }
+
+
+def _normalize_draft_estimation_fields(
+    item: dict,
+    *,
+    project: Project | None = None,
+    assignee=None,
+) -> str | None:
+    """Validate/coerce estimation fields on a draft task. Returns error message or None."""
+    tt = item.get("task_type")
+    if tt is not None and tt != "":
+        tt = str(tt).strip().lower()
+        if tt not in TaskTypeChoices.values:
+            return f"Invalid task_type {tt!r} on draft task {item.get('draft_id')!r}"
+        item["task_type"] = tt
+    else:
+        item.pop("task_type", None)
+
+    cx = item.get("complexity")
+    if cx is not None and cx != "":
+        cx = str(cx).strip().lower()
+        if cx not in TaskComplexityChoices.values:
+            return f"Invalid complexity {cx!r} on draft task {item.get('draft_id')!r}"
+        item["complexity"] = cx
+    else:
+        item.pop("complexity", None)
+
+    eh = item.get("estimated_hours")
+    if eh is not None and eh != "":
+        try:
+            value = Decimal(str(eh))
+            if value < 0:
+                return f"estimated_hours must be non-negative on {item.get('draft_id')!r}"
+            item["estimated_hours"] = float(value.quantize(Decimal("0.01")))
+        except (InvalidOperation, ValueError):
+            return f"Invalid estimated_hours {eh!r} on draft task {item.get('draft_id')!r}"
+    else:
+        item.pop("estimated_hours", None)
+
+    if item.get("estimated_hours") is None and item.get("task_type") and item.get("complexity"):
+        from ai_agents.services.estimation import estimate_task_hours
+
+        client = getattr(project, "client", None) if project else None
+        hours = estimate_task_hours(
+            item["task_type"],
+            item["complexity"],
+            item.get("name") or "",
+            item.get("description") or "",
+            assignee=assignee,
+            client=client,
+        )
+        item["estimated_hours"] = float(hours)
+
+    return None
 
 
 def populate_draft_tasks(draft_id: int, tasks: list[dict]) -> dict[str, Any]:
@@ -325,6 +383,9 @@ def populate_draft_tasks(draft_id: int, tasks: list[dict]) -> dict[str, Any]:
     if draft.status != WorkflowDraft.Status.IN_PROGRESS:
         return {"error": f"Draft {draft_id} is {draft.status}, cannot modify"}
 
+    project_id = (draft.draft_payload or {}).get("project", {}).get("id")
+    project = Project.objects.filter(id=project_id).select_related("client").first() if project_id else None
+
     cleaned: list[dict] = []
     seen_ids: set[str] = set()
     for raw in tasks:
@@ -344,6 +405,9 @@ def populate_draft_tasks(draft_id: int, tasks: list[dict]) -> dict[str, Any]:
         item.setdefault("dependent_status", "completed")
         item["status"] = "pending"
         item["real_task_id"] = None
+        err = _normalize_draft_estimation_fields(item, project=project)
+        if err:
+            return {"error": err}
         cleaned.append(item)
 
     valid_ids = {t["draft_id"] for t in cleaned}
@@ -467,6 +531,9 @@ def get_draft_task_form_args(
         "priority": target.get("priority", 3),
         "due_at": target.get("due_at"),
         "role": target.get("role") or "",
+        "estimated_hours": target.get("estimated_hours"),
+        "task_type": target.get("task_type") or "",
+        "complexity": target.get("complexity") or "",
     }
 
 
@@ -577,6 +644,8 @@ def commit_draft_task(
         if not project_id:
             return {"error": "Draft has no project_id — cannot commit"}
 
+        project = Project.objects.filter(id=project_id).select_related("client").first()
+
         # Resolve parent / depends_on draft ids to real DB ids using prior commits
         draft_to_real: dict[str, int] = payload.get("draft_to_real_id", {})
 
@@ -639,20 +708,34 @@ def commit_draft_task(
             else:
                 assignee = None
 
-        try:
-            task = Task.objects.create(
-                project_id=project_id,
-                name=merged["name"],
-                description=merged.get("description") or "",
-                priority=merged.get("priority", 3),
-                due_at=due_at_parsed,
-                status=TaskStatusChoices.AWAITING_APPROVAL,
-                parent=parent_task,
-                depends_on=depends_on_task,
-                dependent_status=merged.get("dependent_status") or "completed",
-                assignee=assignee,
-                is_ai_generated=True,
+        est_err = _normalize_draft_estimation_fields(merged, project=project, assignee=assignee)
+        if est_err:
+            return {"error": est_err}
+
+        task_kwargs: dict[str, Any] = {
+            "project_id": project_id,
+            "name": merged["name"],
+            "description": merged.get("description") or "",
+            "priority": merged.get("priority", 3),
+            "due_at": due_at_parsed,
+            "status": TaskStatusChoices.AWAITING_APPROVAL,
+            "parent": parent_task,
+            "depends_on": depends_on_task,
+            "dependent_status": merged.get("dependent_status") or "completed",
+            "assignee": assignee,
+            "is_ai_generated": True,
+        }
+        if merged.get("task_type"):
+            task_kwargs["task_type"] = merged["task_type"]
+        if merged.get("complexity"):
+            task_kwargs["complexity"] = merged["complexity"]
+        if merged.get("estimated_hours") is not None:
+            task_kwargs["estimated_hours"] = Decimal(str(merged["estimated_hours"])).quantize(
+                Decimal("0.01")
             )
+
+        try:
+            task = Task.objects.create(**task_kwargs)
         except Exception as exc:
             logger.error("[task_planner] failed to create Task for draft %s: %s", merged["draft_id"], exc)
             return {"error": f"Failed to create task: {exc}"}

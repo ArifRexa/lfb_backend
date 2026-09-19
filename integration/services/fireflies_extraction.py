@@ -60,6 +60,16 @@ Rules:
 
 Return JSON array of objects. No preamble. No markdown formatting."""
 
+PROJECT_CONTEXT_PROMPT = """
+This meeting is linked to an active Scout project. Prioritize extracting:
+- scope_change: additions, removals, or shifts in deliverables vs current project scope
+- timeline_signal: deadline moves, rush requests, schedule risks
+- task_creation: net-new work items not already covered by existing tasks
+- revision_request: changes to work already in flight
+
+Compare against the project context below. Do not re-extract settled work unless the meeting explicitly revises it.
+"""
+
 
 def _coerce_action_type(raw: Any) -> str:
     value = str(raw or "").lower().strip()
@@ -138,7 +148,7 @@ class FirefliesExtractionService:
         fireflies_items = cls._format_action_items(meeting.action_items or [])
         summary = meeting.summary or "(no summary available)"
 
-        return EXTRACTION_PROMPT.format(
+        prompt = EXTRACTION_PROMPT.format(
             title=title,
             date=date,
             participants=participants,
@@ -146,6 +156,23 @@ class FirefliesExtractionService:
             fireflies_action_items=fireflies_items,
             summary=summary,
         )
+        if meeting.project_id and meeting.project:
+            project = meeting.project
+            client_name = ""
+            if project.client_id and project.client:
+                client_name = project.client.name or project.client.email or ""
+            task_names = list(
+                project.tasks.exclude(status__in=["completed", "cancelled", "archived"])
+                .order_by("id")
+                .values_list("name", flat=True)[:25]
+            )
+            task_list = "; ".join(task_names) if task_names else "(no active tasks)"
+            context_snippet = (
+                f"Project: {project.name}; client={client_name or 'unknown'}; "
+                f"active_tasks=[{task_list}]"
+            )
+            prompt = f"{prompt}\n\n{PROJECT_CONTEXT_PROMPT.strip()}\n\n{context_snippet}"
+        return prompt
 
     @classmethod
     def _format_participants(cls, participants: list) -> str:

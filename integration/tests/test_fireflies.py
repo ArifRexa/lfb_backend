@@ -39,6 +39,7 @@ from integration.tasks import (
     generate_daily_digest_task,
     expire_old_badges_task,
     escalate_stale_badges_task,
+    fireflies_action_item_rule_key,
 )
 from ai_agents.models import ActionItemBadge, Badge
 from project.models import Project
@@ -88,16 +89,17 @@ def _make_meeting(fireflies_id="ff-001", **overrides):
 def _make_badge(source_meeting, owner, **overrides):
     from django.contrib.contenttypes.models import ContentType
     meeting_ct = ContentType.objects.get_for_model(source_meeting)
+    title = overrides.get("title", "Push warehouse features to staging")
     defaults = {
         "badge_type": "warning",
         "description": "Push warehouse features to staging today",
-        "rule_key": "fireflies_action_item",
+        "rule_key": fireflies_action_item_rule_key(source_meeting.pk, title),
         "content_type": meeting_ct,
         "object_id": source_meeting.pk,
         "owner": owner,
         "source": "fireflies",
         "source_meeting": source_meeting,
-        "title": "Push warehouse features to staging",
+        "title": title,
         "suggested_assignee": "Yeamin Mahmud",
         "is_external": False,
         "priority": "high",
@@ -105,6 +107,10 @@ def _make_badge(source_meeting, owner, **overrides):
         "action_status": "pending",
     }
     defaults.update(overrides)
+    if "rule_key" not in overrides:
+        defaults["rule_key"] = fireflies_action_item_rule_key(
+            source_meeting.pk, defaults.get("title", "item")
+        )
     return ActionItemBadge.objects.create(**defaults)
 
 
@@ -241,13 +247,23 @@ class ActionItemBadgeModelTests(TestCase):
 
     def test_badge_source_choices(self):
         for source in ["fireflies", "email", "bravo", "manual"]:
-            badge = _make_badge(self.meeting, self.owner, source=source)
+            badge = _make_badge(
+                self.meeting,
+                self.owner,
+                source=source,
+                title=f"Badge source {source}",
+            )
             self.assertEqual(badge.source, source)
 
     def test_badge_action_status_choices(self):
         statuses = ["pending", "accepted", "delegated", "rejected", "linked", "snoozed", "expired"]
         for s in statuses:
-            badge = _make_badge(self.meeting, self.owner, action_status=s)
+            badge = _make_badge(
+                self.meeting,
+                self.owner,
+                action_status=s,
+                title=f"Badge status {s}",
+            )
             self.assertEqual(badge.action_status, s)
 
     def test_accept_creates_task(self):
@@ -389,6 +405,37 @@ class FirefliesParticipantMatcherTests(TestCase):
 
 class FirefliesExtractionServiceTests(TestCase):
     """Tests for the LLM-based extraction service."""
+
+    def test_build_prompt_includes_project_context_when_linked(self):
+        from integration.services.fireflies_extraction import PROJECT_CONTEXT_PROMPT
+
+        client = User.objects.create_user(
+            email="ffctx_client@wearelfb.com",
+            username="ffctx_client@wearelfb.com",
+            password="Password123!",
+            name="FF Ctx Client",
+            role=UserRoleChoices.CLIENT,
+        )
+        project = Project.objects.create(name="Ctx Project", code="FFCTX", client=client)
+        meeting = FirefliesMeeting.objects.create(
+            fireflies_id="ff-ctx-001",
+            title="Weekly sync",
+            project=project,
+        )
+        prompt = FirefliesExtractionService._build_prompt(meeting)
+        self.assertIn(PROJECT_CONTEXT_PROMPT.strip()[:40], prompt)
+        self.assertIn("Ctx Project", prompt)
+
+    def test_build_prompt_omits_project_block_without_project(self):
+        from integration.services.fireflies_extraction import PROJECT_CONTEXT_PROMPT
+
+        meeting = FirefliesMeeting.objects.create(
+            fireflies_id="ff-ctx-002",
+            title="Generic call",
+        )
+        prompt = FirefliesExtractionService._build_prompt(meeting)
+        self.assertNotIn("Prioritize extracting:", prompt)
+        self.assertNotIn(PROJECT_CONTEXT_PROMPT.strip()[:30], prompt)
 
     def test_parse_valid_json_response(self):
         response = """
