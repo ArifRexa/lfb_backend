@@ -11,7 +11,7 @@ from rest_framework.views import APIView
 from drf_spectacular.utils import extend_schema, OpenApiParameter, OpenApiResponse
 
 from app.utils.views import BaseListView, BaseModelViewSet
-from ai_agents.models import ActionItemBadge, Badge, BadgeType, ChatSession, ChatMessage, BusinessSession, BusinessMessage
+from ai_agents.models import ActionItemBadge, Badge, BadgeType, ChatSession, ChatMessage, BusinessSession, BusinessMessage, WorkflowDraft
 from ai_agents.serializers import (
     ActionItemBadgeAcceptSerializer,
     ActionItemBadgeDelegateSerializer,
@@ -33,6 +33,9 @@ from ai_agents.serializers import (
     BusinessSessionDetailSerializer,
     BusinessSessionUpdateSerializer,
     BusinessMessageSerializer,
+    WorkflowDraftCommitSerializer,
+    WorkflowDraftDetailSerializer,
+    WorkflowDraftListSerializer,
 )
 from ai_agents.filters import BadgeFilterSet, ChatSessionFilterSet, BusinessSessionFilterSet
 from user.constants import UserRoleChoices
@@ -1716,3 +1719,106 @@ class TimeReviewView(APIView):
             "badges_resolved": resolved,
             "navigate_to": "/time-tracker",
         })
+
+
+# ---------------------------------------------------------------------------
+# WorkflowDraft — Throttle B18 soft thumbs-up
+# ---------------------------------------------------------------------------
+
+
+WORKFLOW_DRAFT_ROLES = [
+    UserRoleChoices.OWNER,
+    UserRoleChoices.SUPER_ADMIN,
+    UserRoleChoices.ADMIN,
+    UserRoleChoices.PROJECT_MANAGER,
+]
+
+
+class WorkflowDraftViewSet(BaseModelViewSet):
+    """
+    Soft thumbs-up lifecycle for Bravo task-planning drafts.
+
+    Endpoints:
+      GET  /workflow-drafts/{id}/         — Draft detail (payload + audit)
+      POST /workflow-drafts/{id}/approve/ — PM soft-approve (no Tasks yet)
+      POST /workflow-drafts/{id}/commit/  — Bulk-create Tasks → OWNER_COMMITTED
+    """
+
+    serializer_class = WorkflowDraftListSerializer
+    permission_classes = [IsAuthenticated]
+    http_method_names = ["get", "post", "head", "options"]
+    action_serializers = {
+        "retrieve": WorkflowDraftDetailSerializer,
+        "commit": WorkflowDraftCommitSerializer,
+    }
+
+    def get_queryset(self):
+        return (
+            WorkflowDraft.objects.select_related(
+                "session",
+                "session__user",
+                "pm_approved_by",
+                "owner_committed_by",
+            )
+            .filter(workflow_type="task_planning")
+            .order_by("-updated_at")
+        )
+
+    def _deny_if_unauthorized(self, request):
+        if request.user.role not in WORKFLOW_DRAFT_ROLES:
+            return response.Response(
+                {"detail": "Only owners and project managers can manage workflow drafts."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        return None
+
+    @extend_schema(
+        summary="PM soft-approve a workflow draft",
+        description=(
+            "Marks the draft as `pm_approved` and stamps `pm_approved_by` / "
+            "`pm_approved_at`. Does not create Task rows."
+        ),
+        request=None,
+        responses={200: dict},
+    )
+    @decorators.action(detail=True, methods=["post"], url_path="approve")
+    def approve(self, request, pk=None):
+        denied = self._deny_if_unauthorized(request)
+        if denied:
+            return denied
+
+        from ai_agents.services.task_planner import approve_draft_plan
+
+        result = approve_draft_plan(int(pk), user=request.user)
+        if result.get("error"):
+            return response.Response(result, status=status.HTTP_400_BAD_REQUEST)
+        return response.Response(result, status=status.HTTP_200_OK)
+
+    @extend_schema(
+        summary="Owner-commit a workflow draft (bulk Task create)",
+        description=(
+            "Creates all pending Tasks from `draft_payload.tasks` in dependency "
+            "order, then sets status to `owner_committed`."
+        ),
+        request=WorkflowDraftCommitSerializer,
+        responses={200: dict},
+    )
+    @decorators.action(detail=True, methods=["post"], url_path="commit")
+    def commit(self, request, pk=None):
+        denied = self._deny_if_unauthorized(request)
+        if denied:
+            return denied
+
+        serializer = WorkflowDraftCommitSerializer(data=request.data or {})
+        serializer.is_valid(raise_exception=True)
+
+        from ai_agents.services.task_planner import commit_draft_plan
+
+        result = commit_draft_plan(
+            int(pk),
+            user=request.user,
+            edited_tasks=serializer.validated_data.get("edited_tasks") or [],
+        )
+        if result.get("error"):
+            return response.Response(result, status=status.HTTP_400_BAD_REQUEST)
+        return response.Response(result, status=status.HTTP_200_OK)
