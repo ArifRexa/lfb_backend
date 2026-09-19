@@ -212,13 +212,20 @@ class WorkflowDraftAdmin(admin.ModelAdmin):
         "workflow_type",
         "current_step",
         "status",
+        "pm_approved_at",
+        "owner_committed_at",
         "expires_at",
         "updated_at",
     ]
     list_filter = ["status", "workflow_type", "created_at"]
     search_fields = ["session__session_id", "workflow_type"]
-    readonly_fields = ["created_at", "updated_at"]
-    raw_id_fields = ["session"]
+    readonly_fields = [
+        "created_at",
+        "updated_at",
+        "pm_approved_at",
+        "owner_committed_at",
+    ]
+    raw_id_fields = ["session", "pm_approved_by", "owner_committed_by"]
 
     def session_short(self, obj):
         return obj.session.session_id[:8] + "..."

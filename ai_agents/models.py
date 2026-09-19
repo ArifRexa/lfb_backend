@@ -479,10 +479,15 @@ class WorkflowDraft(ModelMixin):
 
     Tracks workflow state across steps so workflows can be resumed if
     the user disconnects or switches sessions.
+
+    Throttle — soft thumbs-up lifecycle:
+      in_progress → pm_approved → owner_committed
     """
 
     class Status(models.TextChoices):
         IN_PROGRESS = "in_progress", "In Progress"
+        PM_APPROVED = "pm_approved", "PM Approved"
+        OWNER_COMMITTED = "owner_committed", "Owner Committed"
         COMPLETED = "completed", "Completed"
         ABANDONED = "abandoned", "Abandoned"
 
@@ -533,7 +538,7 @@ class WorkflowDraft(ModelMixin):
     )
 
     status = models.CharField(
-        max_length=20,
+        max_length=32,
         choices=Status.choices,
         default=Status.IN_PROGRESS,
     )
@@ -558,6 +563,34 @@ class WorkflowDraft(ModelMixin):
         null=True,
         blank=True,
         help_text="ID of the locked entity",
+    )
+
+    # Soft thumbs-up audit - Throttle
+    pm_approved_by = models.ForeignKey(
+        "user.User",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="pm_approved_workflow_drafts",
+        help_text="PM who soft-approved this draft plan",
+    )
+    pm_approved_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="When the PM soft-approved this draft",
+    )
+    owner_committed_by = models.ForeignKey(
+        "user.User",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="owner_committed_workflow_drafts",
+        help_text="Owner who committed the draft into real Tasks",
+    )
+    owner_committed_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="When the draft was committed into real Tasks",
     )
 
     class Meta:
