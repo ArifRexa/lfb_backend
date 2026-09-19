@@ -9,8 +9,12 @@ from rest_framework.response import Response
 
 from app.utils.views import BaseModelViewSet
 from project.filters import WorkloadFilterSet
-from project.serializers.workload import SwimlaneQuerySerializer
+from project.serializers.workload import (
+    SwimlaneQuerySerializer,
+    WorkloadAnalyzeRequestSerializer,
+)
 from project.services.workload import build_team_swimlane
+from project.services.workload_sensitivity import analyze_workload_sensitivity
 from user.constants import UserRoleChoices
 from user.models import User
 from user.serializers import UserBasicInfoSerializer
@@ -33,7 +37,7 @@ class WorkloadViewSet(BaseModelViewSet):
     
     queryset = User.objects.none()
     serializer_class = UserBasicInfoSerializer
-    http_method_names = ["get"]
+    http_method_names = ["get", "post"]
     filterset_class = WorkloadFilterSet
     filter_backends = [DjangoFilterBackend]
 
@@ -121,6 +125,44 @@ class WorkloadViewSet(BaseModelViewSet):
                 period_end=params["end_date"],
                 sort_by=params["sort_by"],
                 group_by=params["group_by"],
+                include_pipeline=params.get("include_pipeline", False),
+            )
+        )
+
+    @extend_schema(
+        tags=["Workload"],
+        summary="Workload sensitivity analysis (B20)",
+        description=(
+            "Read-only reassign recommendations: members over target utilization, "
+            "moveable tasks, and ranked move impacts. Does not mutate tasks."
+        ),
+        request=WorkloadAnalyzeRequestSerializer,
+        responses={
+            200: OpenApiResponse(description="Sensitivity analyze payload"),
+            400: OpenApiResponse(description="Invalid request body"),
+            403: OpenApiResponse(description="Insufficient role"),
+        },
+    )
+    @action(detail=False, methods=["post"], url_path="analyze")
+    def analyze(self, request):
+        if request.user.role not in SWIMLANE_ALLOWED_ROLES:
+            return Response(
+                {"detail": "You do not have permission to analyze team workload."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        body = WorkloadAnalyzeRequestSerializer(data=request.data)
+        body.is_valid(raise_exception=True)
+        params = body.validated_data
+
+        users = list(self.filter_queryset(self.get_swimlane_users_queryset()))
+
+        return Response(
+            analyze_workload_sensitivity(
+                users=users,
+                period_start=params["start_date"],
+                period_end=params["end_date"],
+                target_utilization_pct=params["target_utilization_pct"],
                 include_pipeline=params.get("include_pipeline", False),
             )
         )

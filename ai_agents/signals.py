@@ -134,6 +134,16 @@ def evaluate_task_badges(sender, instance, **kwargs):
     _safe_signal_handler(instance)
 
 
+@receiver(post_save, sender="project.TimeTracker")
+def evaluate_task_badges_on_time_tracker(sender, instance, **kwargs):
+    from django.apps import apps
+
+    Task = apps.get_model("project", "Task")
+    task = Task.objects.filter(pk=instance.task_id).first()
+    if task is not None:
+        _safe_signal_handler(task)
+
+
 @receiver(post_save, sender="purchase_order.Order")
 def evaluate_po_badges(sender, instance, **kwargs):
     _safe_signal_handler(instance)

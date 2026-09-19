@@ -48,3 +48,30 @@ class SwimlaneQuerySerializer(serializers.Serializer):
                 {"end_date": "Must be on or after start_date."}
             )
         return attrs
+
+
+class WorkloadAnalyzeRequestSerializer(serializers.Serializer):
+    target_utilization_pct = serializers.FloatField(min_value=0, max_value=200)
+    include_pipeline = serializers.BooleanField(required=False, default=False)
+    start_date = serializers.DateField(required=False)
+    end_date = serializers.DateField(required=False)
+
+    def validate(self, attrs):
+        start = attrs.get("start_date")
+        end = attrs.get("end_date")
+        if start is None and end is None:
+            start, end = _current_iso_week()
+            attrs["start_date"] = start
+            attrs["end_date"] = end
+        elif start is None or end is None:
+            raise serializers.ValidationError(
+                {
+                    "start_date": "Provide both start_date and end_date, or omit both.",
+                    "end_date": "Provide both start_date and end_date, or omit both.",
+                }
+            )
+        elif end < start:
+            raise serializers.ValidationError(
+                {"end_date": "Must be on or after start_date."}
+            )
+        return attrs

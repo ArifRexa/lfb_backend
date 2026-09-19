@@ -326,6 +326,27 @@ def _task_unassigned_vertical(task) -> bool:
     )
 
 
+def _task_estimate_verification(task) -> bool:
+    """B22 / A13 — logged time >50% of estimate with low progress."""
+    from ai_agents.services.estimate_verification import (
+        check_task_estimate_verification,
+    )
+
+    return check_task_estimate_verification(task)
+
+
+def _task_estimate_verification_description(task) -> str:
+    from ai_agents.services.estimate_verification import logged_hours_for_task
+
+    est = task.estimated_hours or 0
+    logged = logged_hours_for_task(task)
+    pct = int((logged / Decimal(str(est)) * 100)) if est else 0
+    return (
+        f"Logged {logged}h of {est}h estimated ({pct}%) with low progress — "
+        "confirm estimate, revise hours, or mark blocked."
+    )
+
+
 def _task_billable_no_time(task) -> bool:
     """TSK-004: marked billable, 0 time tracked."""
     return bool(task.is_billable) and (task.timer_elapsed == timedelta(0))
@@ -1424,6 +1445,44 @@ BADGE_RULES = {
             "owner_role": ["assignee", "admin"],
             "timing": "real-time",
             "options": [OPEN_IN_EDITOR, DEFER_OPTION],
+        },
+        {
+            "rule_key": "task_estimate_verification",
+            "spec_id": "A13 / B22",
+            "badge_type": "warning",
+            "description": "Task logged time exceeds half the estimate with low progress",
+            "description_fn": _task_estimate_verification_description,
+            "check": _task_estimate_verification,
+            "owner_role": "assignee",
+            "timing": "real-time",
+            "options": [
+                {
+                    "key": "confirm_estimate",
+                    "label": "Yes — estimate is still accurate",
+                    "handler": "confirm_task_estimate",
+                    "args_schema": [],
+                },
+                {
+                    "key": "revise_hours",
+                    "label": "Revise estimated hours",
+                    "handler": "revise_task_estimated_hours",
+                    "args_schema": [
+                        {
+                            "name": "estimated_hours",
+                            "type": "number",
+                            "required": True,
+                            "label": "New estimated hours",
+                        },
+                    ],
+                },
+                {
+                    "key": "mark_blocked",
+                    "label": "Mark task blocked",
+                    "handler": "mark_task_blocked",
+                    "args_schema": [],
+                },
+                DEFER_OPTION,
+            ],
         },
         {
             "rule_key": "xobj_001",
@@ -3372,6 +3431,10 @@ RULE_METADATA: dict[str, tuple[str, str]] = {
     "team_utilization_overloaded": (
         "project_management",
         "Review swimlane capacity — a team member crossed 100% utilization.",
+    ),
+    "task_estimate_verification": (
+        "task_management",
+        "Confirm the estimate, revise hours, or mark the task blocked if work is stalled.",
     ),
 
     # S1 — Content Overdue
