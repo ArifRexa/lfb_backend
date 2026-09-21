@@ -38,10 +38,11 @@ query GetInventoryBySku($first: Int!, $query: String!) {
 """
 LIST_SHOPIFY_LOCATIONS = """
 query ListShopifyLocations($first: Int!, $after: String) {
-  locations(first: $first, after: $after, includeInactive: false) {
+  locations(first: $first, after: $after, includeInactive: true) {
     nodes {
       id
       name
+      isActive
     }
     pageInfo {
       hasNextPage

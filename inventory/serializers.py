@@ -52,10 +52,32 @@ class ShopifyLocationSyncSerializer(serializers.Serializer):
     )
 
     def validate(self, attrs: dict) -> dict:
-        if not attrs.get("company") and not attrs.get("shopify_store_code"):
+        request = self.context.get("request")
+        user = getattr(request, "user", None)
+        initial = self.initial_data if isinstance(self.initial_data, dict) else {}
+        store_code = (
+            attrs.get("shopify_store_code")
+            or initial.get("store_code")
+            or ""
+        ).strip()
+        company = attrs.get("company")
+
+        if user and getattr(user, "role", None) in self.CLIENT_ROLES:
+            company = getattr(user, "company", None)
+            if company is None:
+                raise serializers.ValidationError(
+                    {"company": "Company is required for this role."}
+                )
+            attrs["company"] = company
+            attrs["shopify_store_code"] = (company.shopify_store_code or "").strip()
+            return attrs
+
+        if not company and not store_code:
             raise serializers.ValidationError(
                 {"company": "Either company or shopify_store_code is required."}
             )
+        if store_code:
+            attrs["shopify_store_code"] = store_code.lower()
         return attrs
 
     def sync(self, validated_data: dict) -> dict:
@@ -64,11 +86,19 @@ class ShopifyLocationSyncSerializer(serializers.Serializer):
             shopify_store_code = company.shopify_store_code or ""
         else:
             shopify_store_code = validated_data.get("shopify_store_code") or ""
+            try:
+                company = ShopifyInventoryService._company_for_store_code(
+                    shopify_store_code
+                )
+            except ValueError as exc:
+                raise serializers.ValidationError(
+                    {"shopify_store_code": str(exc)}
+                ) from exc
 
-        data = ShopifyInventoryService.pull_shopify_locations(shopify_store_code)
+        ShopifyInventoryService.pull_shopify_locations(shopify_store_code)
 
         return ShopifyLocationSerializer(
-            ShopifyLocation.objects.filter(company=company), many=True
+            ShopifyLocation.objects.filter(company=company, is_active=True), many=True
         ).data
 
 
