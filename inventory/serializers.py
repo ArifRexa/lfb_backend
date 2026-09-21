@@ -757,7 +757,6 @@ class InventoryReservationSerializer(BaseModelSerializer):
             "created_at",
             "updated_at",
         ]
-        read_only_fields = fields
 
     def get_source_type(self, obj: InventoryReservation) -> str | None:
         for field in InventoryReservation.SOURCE_FIELDS:
