@@ -18,7 +18,6 @@ from ai_agents.views import (
     AuditScanProgressView,
     AuditScanTriggerView,
     TimeReviewView,
-    WorkflowDraftViewSet,
 )
 from ai_agents.views_fireflies_context import (
     FirefliesContextAttachLinkView,
@@ -49,9 +48,6 @@ router.register("business-sessions", BusinessSessionViewSet, basename="business-
 
 # Badge system endpoints
 router.register("badges", BadgeViewSet, basename="badge")
-
-# Throttle B18 — soft thumbs-up workflow drafts
-router.register("workflow-drafts", WorkflowDraftViewSet, basename="workflow-draft")
 
 urlpatterns = router.urls + [
     # Preserve the underscore spelling published in the audit API contract

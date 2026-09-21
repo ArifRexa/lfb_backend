@@ -16,7 +16,6 @@ from ai_agents.models import (
     BusinessSession,
     BusinessMessage,
     BusinessOperation,
-    WorkflowDraft,
 )
 from user.serializers import UserBasicInfoSerializer
 from project.serializers.project import ProjectMiniSerializer
@@ -786,86 +785,4 @@ class IntakeResolveSerializer(serializers.Serializer):
         required=False,
         default=[],
         help_text="User IDs to pass the intake to (for 'pass' action)",
-    )
-
-
-class WorkflowDraftListSerializer(BaseModelSerializer):
-    class Meta:
-        model = WorkflowDraft
-        fields = [
-            "id",
-            "workflow_type",
-            "current_step",
-            "status",
-            "pm_approved_at",
-            "owner_committed_at",
-            "expires_at",
-            "updated_at",
-            "created_at",
-        ]
-        read_only_fields = fields
-
-
-class WorkflowDraftDetailSerializer(BaseModelSerializer):
-    pm_approved_by = serializers.SerializerMethodField()
-    owner_committed_by = serializers.SerializerMethodField()
-    project = serializers.SerializerMethodField()
-    task_totals = serializers.SerializerMethodField()
-
-    class Meta:
-        model = WorkflowDraft
-        fields = [
-            "id",
-            "session",
-            "workflow_type",
-            "current_step",
-            "status",
-            "draft_payload",
-            "collected_entities",
-            "pm_approved_by",
-            "pm_approved_at",
-            "owner_committed_by",
-            "owner_committed_at",
-            "project",
-            "task_totals",
-            "expires_at",
-            "created_at",
-            "updated_at",
-        ]
-        read_only_fields = fields
-
-    def get_pm_approved_by(self, obj):
-        user = obj.pm_approved_by
-        if not user:
-            return None
-        return {"id": user.id, "name": getattr(user, "name", None)}
-
-    def get_owner_committed_by(self, obj):
-        user = obj.owner_committed_by
-        if not user:
-            return None
-        return {"id": user.id, "name": getattr(user, "name", None)}
-
-    def get_project(self, obj):
-        return (obj.draft_payload or {}).get("project") or {}
-
-    def get_task_totals(self, obj):
-        tasks = (obj.draft_payload or {}).get("tasks") or []
-        return {
-            "total": len(tasks),
-            "pending": sum(1 for t in tasks if t.get("status") == "pending"),
-            "committed": sum(1 for t in tasks if t.get("status") == "committed"),
-            "skipped": sum(1 for t in tasks if t.get("status") == "skipped"),
-        }
-
-
-class WorkflowDraftCommitSerializer(serializers.Serializer):
-    edited_tasks = serializers.ListField(
-        child=serializers.DictField(),
-        required=False,
-        default=list,
-        help_text=(
-            "Optional per-task overrides before bulk commit, e.g. "
-            "[{draft_id, estimated_hours, assignee_id}]"
-        ),
     )
