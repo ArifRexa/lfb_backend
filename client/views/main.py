@@ -168,7 +168,7 @@ class OrderViewSet(BaseModelViewSet, ExportMixin):
         user = request.user
         if request.query_params.get("company_admin"):
             user_id = request.query_params.get("company_admin")
-            user = User.objects.get(user_id=user_id)
+            user = User.objects.get(id=user_id)
 
         selected_clients = request.query_params.get("client")
         company = request.query_params.get("company") or user.company_id
