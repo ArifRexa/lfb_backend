@@ -739,13 +739,12 @@ class InventoryReservationSerializer(BaseModelSerializer):
 
     class Meta:
         model = InventoryReservation
-        fields = [
+        fields = "__all__"
+        read_only_fields = [
             "id",
-            "inventory_location",
             "location",
             "product",
             "kind",
-            "quantity",
             "status",
             "released_at",
             "note",

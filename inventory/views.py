@@ -744,7 +744,7 @@ class InventoryReservationViewSet(BaseModelViewSet):
         "customer_order_item__order",
         "purchase_order_item__order",
     ).all()
-    http_method_names = ["get", "post"]  # post is only for accept/reject
+    http_method_names = ["get", "post", "patch"]  # post is only for accept/reject
     filterset_class = InventoryReservationFilterSet
     search_fields = [
         "product__name",
