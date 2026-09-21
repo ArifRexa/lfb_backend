@@ -24,6 +24,8 @@ from project.constants import (
 from project.models import Opportunity, Task
 from project.task_vertical import vertical_role_map
 
+WORKFLOW_TYPE_TASK_PLANNING = "task_planning"
+
 
 WORKDAY_HOURS = 6  # productive hours per workday — used for synthetic-start calc
 
@@ -221,7 +223,268 @@ def _serialise_task(task: Task, period_start: date) -> dict:
         "subtasks": subtask_dicts,
         "total_estimated_hours": round(total_estimated, 2),
         "is_projected": False,
+        "is_tentative": False,
     }
+
+
+def _derived_start_from_draft(entry: dict) -> date | None:
+    due_raw = entry.get("due_at")
+    if due_raw is None:
+        return None
+    if isinstance(due_raw, datetime):
+        due = due_raw.date()
+    elif isinstance(due_raw, date):
+        due = due_raw
+    else:
+        try:
+            due = datetime.fromisoformat(str(due_raw).replace("Z", "+00:00")).date()
+        except ValueError:
+            return None
+
+    eh = entry.get("estimated_hours")
+    if eh:
+        days_needed = math.ceil(float(eh) / WORKDAY_HOURS)
+        return due - timedelta(days=max(days_needed, 1))
+    return due - timedelta(days=1)
+
+
+def _draft_task_end(entry: dict) -> date | None:
+    due_raw = entry.get("due_at")
+    if due_raw is None:
+        return None
+    if isinstance(due_raw, datetime):
+        return due_raw.date()
+    if isinstance(due_raw, date):
+        return due_raw
+    try:
+        return datetime.fromisoformat(str(due_raw).replace("Z", "+00:00")).date()
+    except ValueError:
+        return None
+
+
+def _draft_overlaps_period(entry: dict, period_start: date, period_end: date) -> bool:
+    start = _derived_start_from_draft(entry)
+    end = _draft_task_end(entry)
+    if start is None and end is None:
+        return False
+    if start is None:
+        start = end
+    if end is None:
+        end = start
+    return start <= period_end and end >= period_start
+
+
+def _tentative_hours(entry: dict, children: list[dict]) -> Decimal:
+    if children:
+        total = Decimal("0")
+        for child in children:
+            if child.get("estimated_hours") is not None:
+                total += Decimal(str(child["estimated_hours"]))
+        if total > 0:
+            return total
+    if entry.get("estimated_hours") is not None:
+        return Decimal(str(entry["estimated_hours"]))
+    return Decimal("0")
+
+
+def _serialise_tentative_task(
+    entry: dict,
+    *,
+    workflow_draft_id: int,
+    period_start: date,
+    project_summary: dict,
+    children: list[dict] | None = None,
+) -> dict:
+    children = children or []
+    subtask_dicts = [
+        _serialise_tentative_task(
+            child,
+            workflow_draft_id=workflow_draft_id,
+            period_start=period_start,
+            project_summary=project_summary,
+            children=[],
+        )
+        for child in children
+    ]
+    total_estimated = float(_tentative_hours(entry, children).quantize(Decimal("0.01")))
+    derived_start = _derived_start_from_draft(entry)
+    start_date = max(derived_start, period_start) if derived_start else None
+    due_date = _draft_task_end(entry)
+    client = project_summary.get("client")
+
+    return {
+        "id": None,
+        "name": entry.get("name") or "",
+        "task_type": entry.get("task_type"),
+        "task_type_display": _TASK_TYPE_LABELS.get(entry.get("task_type") or "", ""),
+        "complexity": entry.get("complexity"),
+        "estimated_hours": (
+            float(entry["estimated_hours"]) if entry.get("estimated_hours") is not None else None
+        ),
+        "start_at": start_date.isoformat() if start_date else None,
+        "due_at": due_date.isoformat() if due_date else None,
+        "status": "pending",
+        "is_blocked": False,
+        "block_frees_capacity": False,
+        "project": (
+            {"id": project_summary.get("id"), "name": project_summary.get("name")}
+            if project_summary.get("id")
+            else None
+        ),
+        "client": client,
+        "assignee_id": entry.get("assignee_id"),
+        "parent": None,
+        "subtasks": subtask_dicts,
+        "total_estimated_hours": total_estimated,
+        "is_projected": False,
+        "is_tentative": True,
+        "draft_id": workflow_draft_id,
+        "draft_task_id": entry.get("draft_id"),
+    }
+
+
+def fetch_pm_approved_planning_drafts():
+    from ai_agents.models import WorkflowDraft
+
+    return list(
+        WorkflowDraft.objects.filter(
+            workflow_type=WORKFLOW_TYPE_TASK_PLANNING,
+            status=WorkflowDraft.Status.PM_APPROVED,
+        )
+        .select_related("pm_approved_by")
+        .order_by("-pm_approved_at", "-id")
+    )
+
+
+def _build_pending_commitments(drafts, period_start: date, period_end: date) -> list[dict]:
+    from ai_agents.services.task_planner import resolve_draft_task_assignee
+    from project.models import Project
+
+    commitments: list[dict] = []
+    for draft in drafts:
+        payload = draft.draft_payload or {}
+        project_summary = payload.get("project") or {}
+        tasks = [t for t in payload.get("tasks", []) if t.get("status") == "pending"]
+        if not tasks:
+            continue
+        project = None
+        if project_summary.get("id"):
+            project = Project.objects.filter(pk=project_summary["id"]).first()
+
+        total_hours = sum(float(t.get("estimated_hours") or 0) for t in tasks)
+        impacted: dict[int, float] = defaultdict(float)
+        for t in tasks:
+            assignee = resolve_draft_task_assignee(t, project=project)
+            if assignee and t.get("estimated_hours"):
+                impacted[assignee.pk] += float(t["estimated_hours"])
+
+        commitments.append(
+            {
+                "draft_id": draft.id,
+                "plan_name": project_summary.get("name") or f"Draft {draft.id}",
+                "project": project_summary,
+                "task_count": len(tasks),
+                "total_estimated_hours": round(total_hours, 2),
+                "pm_approved_by": (
+                    {
+                        "id": draft.pm_approved_by_id,
+                        "name": draft.pm_approved_by.name,
+                    }
+                    if draft.pm_approved_by_id
+                    else None
+                ),
+                "pm_approved_at": (
+                    draft.pm_approved_at.isoformat() if draft.pm_approved_at else None
+                ),
+                "impacted_member_ids": sorted(impacted.keys()),
+            }
+        )
+    return commitments
+
+
+def _attach_tentative_to_members(
+    members: list[dict],
+    user_ids: set[int],
+    period_start: date,
+    period_end: date,
+    drafts,
+    *,
+    merge_utilization: bool = True,
+) -> list[dict]:
+    from ai_agents.services.task_planner import resolve_draft_task_assignee
+    from project.models import Project
+
+    tentative_hours_by_user: dict[int, Decimal] = defaultdict(lambda: Decimal("0"))
+    tentative_by_user: dict[int, list[dict]] = {uid: [] for uid in user_ids}
+    unscheduled_by_user: dict[int, list[dict]] = {uid: [] for uid in user_ids}
+
+    for draft in drafts:
+        payload = draft.draft_payload or {}
+        project_summary = dict(payload.get("project") or {})
+        project = None
+        if project_summary.get("id"):
+            project = (
+                Project.objects.filter(pk=project_summary["id"])
+                .select_related("client")
+                .first()
+            )
+            if project and project.client_id:
+                client = project.client
+                project_summary["client"] = {"id": client.pk, "name": client.name}
+
+        pending = [t for t in payload.get("tasks", []) if t.get("status") == "pending"]
+        by_draft_id = {t["draft_id"]: t for t in pending}
+        top_level = [t for t in pending if not t.get("parent_draft_id")]
+
+        for entry in top_level:
+            assignee = resolve_draft_task_assignee(entry, project=project)
+            if not assignee or assignee.pk not in user_ids:
+                continue
+            children = [
+                by_draft_id[cid]
+                for cid in by_draft_id
+                if by_draft_id[cid].get("parent_draft_id") == entry["draft_id"]
+            ]
+            serialized = _serialise_tentative_task(
+                entry,
+                workflow_draft_id=draft.id,
+                period_start=period_start,
+                project_summary=project_summary,
+                children=children,
+            )
+            hours = Decimal(str(serialized.get("total_estimated_hours") or 0))
+            has_dates = entry.get("due_at") or entry.get("start_at")
+            if has_dates and _draft_overlaps_period(entry, period_start, period_end):
+                tentative_by_user[assignee.pk].append(serialized)
+                tentative_hours_by_user[assignee.pk] += hours
+            elif not has_dates:
+                unscheduled_by_user[assignee.pk].append(serialized)
+                tentative_hours_by_user[assignee.pk] += hours
+
+    for member in members:
+        uid = member["user"]["id"]
+        extra = tentative_hours_by_user.get(uid, Decimal("0"))
+        member.setdefault("tentative_tasks", []).extend(tentative_by_user.get(uid, []))
+        member["tasks"].extend(tentative_by_user.get(uid, []))
+        member.setdefault("unscheduled_tasks", []).extend(
+            unscheduled_by_user.get(uid, [])
+        )
+        if merge_utilization and extra > 0:
+            period_hours = Decimal(str(member["capacity"]["period_hours"]))
+            assigned = Decimal(str(member["capacity"]["estimated_assigned_hours"])) + extra
+            pct = (
+                (assigned / period_hours * Decimal("100")).quantize(Decimal("0.1"))
+                if period_hours > 0
+                else Decimal("0")
+            )
+            member["capacity"]["estimated_assigned_hours"] = float(
+                assigned.quantize(Decimal("0.1"))
+            )
+            member["capacity"]["utilization_pct"] = float(pct)
+            member["capacity"]["status"] = _status_from_pct(pct)
+            member["capacity"]["tentative_hours"] = float(extra.quantize(Decimal("0.1")))
+
+    return members
 
 
 def _compute_utilisation(
@@ -552,6 +815,7 @@ def build_team_swimlane(
     sort_by: str = "utilization",
     group_by: str = "person",
     include_pipeline: bool = False,
+    include_tentative: bool = True,
 ) -> dict:
     """
     Build the full team-swimlane payload.
@@ -564,6 +828,7 @@ def build_team_swimlane(
     sort_by          : "utilization" | "name" | "role"
     group_by         : "person" | "client" | "vertical"
     include_pipeline : when True, attach pipeline Opportunities as what-if bars
+    include_tentative : when True, attach pm_approved draft tasks and count hours
 
     Returns
     -------
@@ -581,6 +846,21 @@ def build_team_swimlane(
         _member_dict(user, tasks_by_user[user.pk], period_start, period_end)
         for user in users
     ]
+
+    pending_commitments: list[dict] = []
+    if include_tentative:
+        drafts = fetch_pm_approved_planning_drafts()
+        pending_commitments = _build_pending_commitments(
+            drafts, period_start, period_end
+        )
+        _attach_tentative_to_members(
+            members,
+            user_ids,
+            period_start,
+            period_end,
+            drafts,
+            merge_utilization=True,
+        )
 
     unassigned_pipeline: list[dict] = []
     total_pipeline_hours = Decimal("0")
@@ -646,6 +926,10 @@ def build_team_swimlane(
         "members": members,
         "summary": summary,
     }
+
+    if include_tentative:
+        payload["include_tentative"] = True
+        payload["pending_commitments"] = pending_commitments
 
     if group_by == "client":
         payload["groups"] = _build_client_groups(members)

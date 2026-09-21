@@ -13,7 +13,9 @@ from project.serializers.workload import (
     SwimlaneQuerySerializer,
     WorkloadAnalyzeRequestSerializer,
 )
+from project.serializers.workload_reassign import WorkloadReassignSerializer
 from project.services.workload import build_team_swimlane
+from project.services.workload_reassign import apply_workload_reassignments
 from project.services.workload_sensitivity import analyze_workload_sensitivity
 from user.constants import UserRoleChoices
 from user.models import User
@@ -37,7 +39,7 @@ class WorkloadViewSet(BaseModelViewSet):
     
     queryset = User.objects.none()
     serializer_class = UserBasicInfoSerializer
-    http_method_names = ["get", "post"]
+    http_method_names = ["get", "post", "post"]
     filterset_class = WorkloadFilterSet
     filter_backends = [DjangoFilterBackend]
 
@@ -126,8 +128,41 @@ class WorkloadViewSet(BaseModelViewSet):
                 sort_by=params["sort_by"],
                 group_by=params["group_by"],
                 include_pipeline=params.get("include_pipeline", False),
+                include_tentative=params.get("include_tentative", True),
             )
         )
+
+    @extend_schema(
+        tags=["Workload"],
+        summary="Reassign active or tentative workload (batch supported)",
+        request=WorkloadReassignSerializer,
+        responses={200: OpenApiResponse(description="Reassign result with warnings")},
+    )
+    @action(detail=False, methods=["post"], url_path="reassign")
+    def reassign(self, request):
+        if request.user.role not in SWIMLANE_ALLOWED_ROLES:
+            return Response(
+                {"detail": "You do not have permission to reassign workload."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        query = SwimlaneQuerySerializer(data=request.query_params)
+        query.is_valid(raise_exception=True)
+        period = query.validated_data
+
+        body = WorkloadReassignSerializer(data=request.data)
+        body.is_valid(raise_exception=True)
+
+        result = apply_workload_reassignments(
+            body.get_reassignments_list(),
+            period_start=period["start_date"],
+            period_end=period["end_date"],
+            acting_user=request.user,
+        )
+        if result.get("error") and not result.get("applied"):
+            return Response(result, status=status.HTTP_400_BAD_REQUEST)
+        code = status.HTTP_200_OK if result.get("success") else status.HTTP_400_BAD_REQUEST
+        return Response(result, status=code)
 
     @extend_schema(
         tags=["Workload"],
