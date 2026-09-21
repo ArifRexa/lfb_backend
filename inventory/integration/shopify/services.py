@@ -74,6 +74,7 @@ class ShopifyInventoryService:
         for location in data.locations:
             if obj := existing.get(location.id):
                 obj.name = location.name
+                obj.is_active = location.is_active
                 obj.last_sync_at = now
                 to_update.append(obj)
             else:
@@ -82,6 +83,7 @@ class ShopifyInventoryService:
                         company=company,
                         shopify_location_id=location.id,
                         name=location.name,
+                        is_active=location.is_active,
                         last_sync_at=now,
                     )
                 )
@@ -91,7 +93,7 @@ class ShopifyInventoryService:
                 ShopifyLocation.objects.bulk_create(to_create)
             if to_update:
                 ShopifyLocation.objects.bulk_update(
-                    to_update, ["name", "last_sync_at"]
+                    to_update, ["name", "is_active", "last_sync_at"]
                 )
         return data
 

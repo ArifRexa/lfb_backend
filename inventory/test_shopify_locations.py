@@ -38,11 +38,12 @@ def _company(store_code):
     return Company.objects.create(name=f"Co {_uid()}", shopify_store_code=store_code)
 
 
-def _shopify_location(company, name, shopify_id=None):
+def _shopify_location(company, name, shopify_id=None, *, is_active=True):
     return ShopifyLocation.objects.create(
         company=company,
         shopify_location_id=shopify_id or f"gid://shopify/Location/{_uid()}",
         name=name,
+        is_active=is_active,
         last_sync_at=timezone.now(),
     )
 
@@ -136,6 +137,22 @@ class ShopifyLocationViewSetTests(APITestCase):
                 response.status_code, status.HTTP_405_METHOD_NOT_ALLOWED, method
             )
 
+    def test_list_excludes_inactive(self):
+        inactive = _shopify_location(
+            self.company_a,
+            "Closed shop",
+            "gid://shopify/Location/1099",
+            is_active=False,
+        )
+        response = self.client.get(self.url, {"paginate": "false"})
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        ids = self._ids(response)
+        self.assertIn(self.loc_a1.pk, ids)
+        self.assertNotIn(inactive.pk, ids)
+
+        detail = self.client.get(f"{self.url}{inactive.pk}/")
+        self.assertEqual(detail.status_code, status.HTTP_404_NOT_FOUND)
+
 
 class ShopifyLocationSyncActionTests(APITestCase):
     url = "/api/v1/inventory/shopify-locations/sync/"
@@ -171,7 +188,12 @@ class ShopifyLocationSyncActionTests(APITestCase):
         remote.assert_called_once_with(self.store_a)
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
-        rows = {row["shopify_location_id"]: row for row in response.data}
+        payload = (
+            response.data["results"]
+            if isinstance(response.data, dict)
+            else response.data
+        )
+        rows = {row["shopify_location_id"]: row for row in payload}
         self.assertEqual(
             set(rows), {"gid://shopify/Location/1001", "gid://shopify/Location/1003"}
         )
@@ -179,6 +201,37 @@ class ShopifyLocationSyncActionTests(APITestCase):
         self.assertTrue(all(r["company"] == self.company_a.pk for r in rows.values()))
         self.existing.refresh_from_db()
         self.assertEqual(self.existing.name, "Renamed")
+
+    def test_sync_persists_inactive_and_omits_from_payload(self):
+        self.client.force_authenticate(user=_user(UserRoleChoices.ADMIN))
+        self.remote = ShopifyInventoryLocationData(
+            locations=[
+                ShopifyLocationRef(id="gid://shopify/Location/1001", name="Renamed"),
+                ShopifyLocationRef(
+                    id="gid://shopify/Location/1004",
+                    name="Closed",
+                    is_active=False,
+                ),
+            ]
+        )
+        with self._patch_remote():
+            response = self.client.post(
+                self.url, {"company": self.company_a.pk}, format="json"
+            )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        rows = response.data["results"] if isinstance(response.data, dict) else response.data
+        returned_ids = {row["shopify_location_id"] for row in rows}
+        self.assertIn("gid://shopify/Location/1001", returned_ids)
+        self.assertNotIn("gid://shopify/Location/1004", returned_ids)
+
+        closed = ShopifyLocation.objects.get(
+            shopify_location_id="gid://shopify/Location/1004"
+        )
+        self.assertFalse(closed.is_active)
+        self.assertEqual(closed.name, "Closed")
+        self.existing.refresh_from_db()
+        self.assertTrue(self.existing.is_active)
 
     def test_client_role_store_code_is_pinned_to_own_company(self):
         company_admin = _user(UserRoleChoices.COMPANY_ADMIN, company=self.company_a)

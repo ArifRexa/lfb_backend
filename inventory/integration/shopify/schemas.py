@@ -20,6 +20,7 @@ class ShopifyQuantity(ShopifyGqlModel):
 class ShopifyLocationRef(ShopifyGqlModel):
     id: str
     name: str
+    is_active: bool = Field(alias="isActive", default=True)
 
 
 class ShopifyPageInfo(ShopifyGqlModel):

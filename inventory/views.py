@@ -820,7 +820,7 @@ class ShopifyLocationViewSet(BaseModelViewSet):
     """Read-only mirror of Shopify locations; rows are maintained by the sync service."""
 
     serializer_class = ShopifyLocationSerializer
-    queryset = ShopifyLocation.objects.select_related("company").all()
+    queryset = ShopifyLocation.objects.select_related("company").filter(is_active=True)
     http_method_names = ["get", "post"]  # post is only for the ``sync`` action
     filterset_class = ShopifyLocationFilterSet
     search_fields = ["name", "shopify_location_id", "company__name"]
