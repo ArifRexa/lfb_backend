@@ -9,6 +9,7 @@ from inventory.constants import VariantTypeChoices
 from inventory.integration.shopify.services import ShopifyInventoryService
 from inventory.models import (
     FinishedProduct,
+    FinishedProductService,
     InventoryLocation,
     InventoryReservation,
     Location,
@@ -16,6 +17,7 @@ from inventory.models import (
     ShopifyLocation,
 )
 from inventory.services.locations import set_on_hand
+from purchase_order.models import VendorService
 from purchase_order.serializers.vendor import VendorMiniSerializer
 from user.constants import UserRoleChoices
 from user.models import ClientUser
@@ -811,3 +813,41 @@ class InventoryReservationMiniSerializer(BaseModelSerializer):
             "product",
             "location",
         ]
+
+
+class VendorServiceBasicSerializer(BaseModelSerializer):
+    representor_serializers = {"vendor": VendorMiniSerializer}
+
+    class Meta:
+        model = VendorService
+        fields = ["id", "name", "vendor"]
+
+
+class FinishedProductServiceSerializer(BaseModelSerializer):
+    """Ordered vendor service attached to a finished product."""
+
+    product = serializers.PrimaryKeyRelatedField(queryset=Product.objects.all())
+    representor_serializers = {
+        "product": ProductBasicInfoSerializer,
+        "service": VendorServiceBasicSerializer,
+    }
+
+    class Meta:
+        model = FinishedProductService
+        fields = [
+            "id",
+            "product",
+            "service",
+            "ordering",
+            "is_active",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = ["created_at", "updated_at"]
+
+    def validate_product(self, product: Product) -> Product:
+        if product.variant_type != VariantTypeChoices.FINISHED:
+            raise serializers.ValidationError(
+                "Service links can only be attached to finished products."
+            )
+        return product

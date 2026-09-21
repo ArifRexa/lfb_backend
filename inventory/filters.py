@@ -7,6 +7,7 @@ from django_filters import filters
 from app.utils.filters import BaseModelFilterSet
 from inventory.models import (
     FinishedProduct,
+    FinishedProductService,
     InventoryLocation,
     InventoryReservation,
     Product,
@@ -113,6 +114,16 @@ class FinishedProductFilterSet(BaseModelFilterSet):
     class Meta:
         model = FinishedProduct
         fields = ["parent", "client", "is_active"]
+
+
+class FinishedProductServiceFilterSet(BaseModelFilterSet):
+    product = filters.BaseCSVFilter(field_name="product", lookup_expr="in")
+    service = filters.BaseCSVFilter(field_name="service", lookup_expr="in")
+    is_active = filters.BooleanFilter()
+
+    class Meta:
+        model = FinishedProductService
+        fields = ["product", "service", "is_active"]
 
 
 class InventoryLocationFilterSet(BaseModelFilterSet):
