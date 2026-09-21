@@ -735,6 +735,7 @@ class InventoryReservationSerializer(BaseModelSerializer):
     )
     representor_serializers = {
         "product": ProductBasicInfoSerializer,
+        "inventory_location": InventoryLocationSerializer,
     }
 
     class Meta:
