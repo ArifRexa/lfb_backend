@@ -28,6 +28,7 @@ class SwimlaneQuerySerializer(serializers.Serializer):
         required=False,
     )
     include_pipeline = serializers.BooleanField(required=False, default=False)
+    include_tentative = serializers.BooleanField(required=False, default=True)
 
     def validate(self, attrs):
         start = attrs.get("start_date")

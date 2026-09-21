@@ -6,6 +6,7 @@ Routes for chat session management.
 from django.urls import path
 from rest_framework.routers import DefaultRouter
 
+from ai_agents.viewsets.workflow_draft import WorkflowDraftViewSet
 from ai_agents.views import (
     BadgeViewSet,
     BusinessSessionViewSet,
@@ -48,6 +49,7 @@ router.register("business-sessions", BusinessSessionViewSet, basename="business-
 
 # Badge system endpoints
 router.register("badges", BadgeViewSet, basename="badge")
+router.register("workflow-drafts", WorkflowDraftViewSet, basename="workflow-draft")
 
 urlpatterns = router.urls + [
     # Preserve the underscore spelling published in the audit API contract
