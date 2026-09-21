@@ -283,7 +283,7 @@ def analyze_workload_sensitivity(
         },
         "limitations": [
             "reassign_only_v1",
-            "no_tentative_tasks_until_b18",
-            "no_apply_endpoint_until_b19",
+            "no_reschedule_or_split_v1",
+            "apply_via_post_workload_reassign_not_in_analyze",
         ],
     }

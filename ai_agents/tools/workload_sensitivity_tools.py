@@ -43,8 +43,10 @@ class AnalyzeWorkloadSensitivityTool(BaseTool):
     """
     Read-only workload sensitivity analysis for capacity rebalancing.
 
-    Uses the shared B20 service (reassign moves only). Does not apply moves —
-    B19 apply is not available yet. limitations[] describes deferred capabilities.
+    Uses the shared B20 service (reassign move recommendations only). This tool
+    does not apply moves; reassign apply is POST /api/v1/project/workload/reassign/
+    (B19, active and tentative tasks). limitations[] lists remaining gaps (e.g.
+    reschedule/split).
     """
 
     name: str = "analyze_workload_sensitivity"
@@ -53,7 +55,8 @@ class AnalyzeWorkloadSensitivityTool(BaseTool):
     Returns who is over target and ranked reassign-only move recommendations
     with before/after utilization impact. Call this when the user asks how to
     keep everyone under X%, optimize the swimlane, or reduce overload.
-    Do NOT claim one-click apply works — check limitations in the response.
+    To apply a reassign recommendation, direct the user to the workload reassign
+    API (B19); this tool only analyzes. Check limitations in the response.
     """
     args_schema: Type[BaseModel] = AnalyzeWorkloadSensitivityInput
 
