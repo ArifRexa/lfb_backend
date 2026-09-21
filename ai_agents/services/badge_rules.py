@@ -905,6 +905,18 @@ def _opportunity_stale_30d(opp) -> bool:
     return _opportunity_age_days(opp) >= 30
 
 
+def _workflow_draft_pending_owner_commit(draft) -> bool:
+    from ai_agents.models import WorkflowDraft
+
+    return draft.status == WorkflowDraft.Status.PM_APPROVED
+
+
+def _workflow_draft_owner_impact_description(draft) -> str:
+    from ai_agents.services.draft_commit_impact import build_owner_impact_summary
+
+    return build_owner_impact_summary(draft)
+
+
 def _opportunity_stale_45d(opp) -> bool:
     return _opportunity_age_days(opp) >= 45
 
@@ -2390,6 +2402,23 @@ BADGE_RULES = {
     ],
 
     # ===========================================================
+    # ai_agents.WorkflowDraft — A15 owner handoff (pm_approved)
+    # ===========================================================
+    "workflowdraft": [
+        {
+            "rule_key": "workflow_draft_pending_owner_commit",
+            "spec_id": "(internal)",
+            "badge_type": "info",
+            "description": "PM approved a task plan — review utilization impact before owner commit.",
+            "description_fn": _workflow_draft_owner_impact_description,
+            "check": _workflow_draft_pending_owner_commit,
+            "owner_role": "owner",
+            "timing": "real-time",
+            "options": [OPEN_IN_EDITOR, DEFER_OPTION],
+        },
+    ],
+
+    # ===========================================================
     # client.OnboardingChecklist — kept as-is
     # ===========================================================
     "onboardingchecklist": [
@@ -3436,6 +3465,10 @@ RULE_METADATA: dict[str, tuple[str, str]] = {
         "task_management",
         "Confirm the estimate, revise hours, or mark the task blocked if work is stalled.",
     ),
+    "workflow_draft_pending_owner_commit": (
+        "project_management",
+        "Review the PM-approved plan and utilization impact; commit-all UI is not available yet.",
+    ),
 
     # S1 — Content Overdue
     "s1_content_overdue": (
@@ -3845,6 +3878,7 @@ _RULE_KEY_TO_MODEL = {
     "clientprofile": "client.ClientProfile",
     "projectproposal": "project.ProjectProposal",
     "onboardingchecklist": "client.OnboardingChecklist",
+    "workflowdraft": "ai_agents.WorkflowDraft",
     # Housekeeping spec additions
     "opportunity": "project.Opportunity",
     "contentitem": "social.ContentItem",

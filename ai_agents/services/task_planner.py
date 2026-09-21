@@ -233,6 +233,11 @@ def initialize_draft(
         "available_days": available_days,
     }
 
+    from ai_agents.services.task_plan_learning import build_planner_learning_context
+
+    work_type = project_details.get("work_type") or project_details.get("work_type_category")
+    plan_learning_context = build_planner_learning_context(work_type)
+
     template_ref = {
         "name": filled_template.get("work_type", template.get("work_type", "")),
         "main_tasks": [
@@ -283,6 +288,7 @@ def initialize_draft(
         "vault_context": vault_hits,
         "missing": missing,
         "today": today.isoformat(),
+        "plan_learning_context": plan_learning_context,
     }
 
 

@@ -219,6 +219,11 @@ def evaluate_shoot_badges(sender, instance, **kwargs):
     _safe_signal_handler(instance)
 
 
+@receiver(post_save, sender="ai_agents.WorkflowDraft")
+def evaluate_workflowdraft_badges(sender, instance, **kwargs):
+    _safe_signal_handler(instance)
+
+
 # ---------------------------------------------------------------------------
 # Schema embedding auto-sync on migration
 # ---------------------------------------------------------------------------

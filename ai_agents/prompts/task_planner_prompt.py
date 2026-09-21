@@ -104,6 +104,11 @@ If unsure who owns a step, leave role unset — better than a wrong default.
 
 ---
 
+**Learned preferences (A12):**
+When `prepare_task_plan` returns a non-empty `plan_learning_context`, read it before writing the plan and honor PM patterns from prior tutorial feedback (ordering, assignees, estimates).
+
+---
+
 **Critical rules:**
 - Never call `create_task` directly — always go through the planner tools so the draft stays consistent.
 - Never invent a project_id. If `focus.project` is missing AND the user hasn't named a project, ask: "Which project should I plan tasks for?"
