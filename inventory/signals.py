@@ -107,23 +107,33 @@ def sync_shopify_webhooks_on_client_save(sender, instance, created, **kwargs):
     )
 
 
+# --------------------------------------------------------------------------- #
+# Shopify inventory push
+# --------------------------------------------------------------------------- #
+#
+# Several InventoryLocation rows (e.g. Warehouse 1 and Warehouse 2) may share one
+# ShopifyLocation. The service re-sums every affected (product, shopify_location)
+# pair after commit, so these receivers only report which pairs were touched.
+# Bulk paths (`InventoryLocationManager.bulk_*`) schedule their own single push
+# and set `_skip_shopify_push` so the per-row delete signal stays quiet.
+
+
 @receiver(post_save, sender=InventoryLocation)
-def push_shopify_inventory_from_scout_on_inventory_location_save(
-    sender, instance, created, **kwargs
-):
-    if instance.product.shopify_integration and instance.shopify_integration:
-        shopify_store_code = (
-            instance.product.company.shopify_store_code
-            or instance.client.company.shopify_store_code
-        )
-        try:
-            ShopifyInventoryService.push_shopify_inventory_from_scout(
-                inventory_locations=[instance],
-                shopify_store_code=shopify_store_code,
-            )
-        except Exception as e:
-            logger.exception(
-                "Failed to push Shopify inventory from scout for inventory location %s %s",
-                instance.pk,
-                e,
-            )
+def push_shopify_inventory_on_inventory_location_save(sender, instance, **kwargs):
+    if getattr(instance, "_skip_shopify_push", False):
+        return
+    pairs = instance.shopify_push_pairs()
+    instance._old_shopify_location_id = instance.shopify_location_id
+    if pairs:
+        ShopifyInventoryService.schedule_push(pairs)
+
+
+@receiver(post_delete, sender=InventoryLocation)
+def push_shopify_inventory_on_inventory_location_delete(sender, instance, **kwargs):
+    if getattr(instance, "_skip_shopify_push", False):
+        return
+    if not instance.product_id or not instance.shopify_location_id:
+        return
+    ShopifyInventoryService.schedule_push(
+        {(instance.product_id, instance.shopify_location_id)}
+    )

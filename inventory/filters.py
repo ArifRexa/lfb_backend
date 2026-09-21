@@ -10,7 +10,7 @@ from inventory.models import (
     InventoryLocation,
     InventoryReservation,
     Product,
-    StockMovement,
+    ShopifyLocation,
 )
 
 
@@ -157,13 +157,21 @@ class InventoryReservationFilterSet(BaseModelFilterSet):
         ]
 
 
-class StockMovementFilterSet(BaseModelFilterSet):
-    product = filters.NumberFilter(method="filter_product")
-
-    def filter_product(self, queryset, name, value):
-        if value:
-            return queryset.filter(Q(product=value) | Q(product__parent=value))
+class ShopifyLocationFilterSet(BaseModelFilterSet):
+    name = filters.CharFilter(lookup_expr="icontains")
+    shopify_location_id = filters.CharFilter(lookup_expr="iexact")
+    store_code = filters.CharFilter(
+        field_name="company__shopify_store_code", lookup_expr="iexact"
+    )
+    last_sync_at = filters.DateFromToRangeFilter()
 
     class Meta:
-        model = StockMovement
-        fields = ["product"]
+        model = ShopifyLocation
+        fields = [
+            "company",
+            "name",
+            "shopify_location_id",
+            "store_code",
+            "is_active",
+            "last_sync_at",
+        ]

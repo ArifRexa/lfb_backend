@@ -236,6 +236,141 @@ class NestedSerializerUpsertTests(TestCase):
         self.assertEqual(self.item.quantity_reserved, 0)
         self.product.refresh_from_db()
         self.assertEqual(self.product.reserved_quantity, 0)
+        location = self.product.inventory_locations.get()
+        self.assertEqual(location.quantity, 20)
+        self.assertEqual(self.product.total_quantity, 20)
+
+    def _save_items(self, suggestion, items):
+        serializer = RestockSuggestionSerializer(
+            suggestion, data={"items": items}, partial=True
+        )
+        self.assertTrue(serializer.is_valid(), serializer.errors)
+        serializer.save()
+        return serializer
+
+    def test_out_of_stock_reject_zeros_on_hand(self):
+        self._save_items(
+            self.suggestion,
+            [
+                {
+                    "id": self.item.pk,
+                    "product_id": self.product.pk,
+                    "quantity_accepted": 4,
+                    "is_active": False,
+                    "reject_reason": RestockRejectReasonChoices.OUT_OF_STOCK,
+                }
+            ],
+        )
+
+        self.item.refresh_from_db()
+        self.assertFalse(self.item.is_active)
+        self.assertEqual(
+            self.item.reject_reason, RestockRejectReasonChoices.OUT_OF_STOCK
+        )
+        self.assertEqual(self.item.quantity_reserved, 0)
+        location = self.product.inventory_locations.get()
+        self.assertEqual(location.quantity, 0)
+        self.product.refresh_from_db()
+        self.assertEqual(self.product.reserved_quantity, 0)
+        self.assertEqual(self.product.total_quantity, 0)
+        self.assertEqual(self.product.available_quantity, 0)
+
+    def test_out_of_stock_reject_keeps_other_holds(self):
+        self._save_items(
+            self.suggestion,
+            [
+                {
+                    "id": self.item.pk,
+                    "product_id": self.product.pk,
+                    "quantity_accepted": 4,
+                }
+            ],
+        )
+        other_suggestion = _suggestion(self.client_user)
+        other_item = RestockSuggestionItem.objects.create(
+            restock_suggestion=other_suggestion,
+            product=self.product,
+            product_name="Tee",
+            toast_product_identifier="Tee",
+            quantity_sold=3,
+            quantity_suggested=3,
+            quantity_accepted=3,
+            ordering=0,
+        )
+        self._save_items(
+            other_suggestion,
+            [
+                {
+                    "id": other_item.pk,
+                    "product_id": self.product.pk,
+                    "quantity_accepted": 3,
+                }
+            ],
+        )
+        self.product.refresh_from_db()
+        self.assertEqual(self.product.reserved_quantity, 7)
+
+        self._save_items(
+            self.suggestion,
+            [
+                {
+                    "id": self.item.pk,
+                    "product_id": self.product.pk,
+                    "quantity_accepted": 4,
+                    "is_active": False,
+                    "reject_reason": RestockRejectReasonChoices.OUT_OF_STOCK,
+                }
+            ],
+        )
+
+        self.item.refresh_from_db()
+        other_item.refresh_from_db()
+        self.assertEqual(self.item.quantity_reserved, 0)
+        self.assertEqual(other_item.quantity_reserved, 3)
+        location = self.product.inventory_locations.get()
+        self.assertEqual(location.quantity, 0)
+        self.assertEqual(location.quantity_reserved, 3)
+        self.assertEqual(location.quantity_available, -3)
+        self.product.refresh_from_db()
+        self.assertEqual(self.product.reserved_quantity, 3)
+        self.assertEqual(self.product.total_quantity, 0)
+        self.assertEqual(self.product.available_quantity, -3)
+
+    def test_out_of_stock_reject_does_not_rezero_on_repatch(self):
+        self._save_items(
+            self.suggestion,
+            [
+                {
+                    "id": self.item.pk,
+                    "product_id": self.product.pk,
+                    "quantity_accepted": 4,
+                    "is_active": False,
+                    "reject_reason": RestockRejectReasonChoices.OUT_OF_STOCK,
+                }
+            ],
+        )
+        location = self.product.inventory_locations.get()
+        location.quantity = 20
+        location.save()
+        self.product.refresh_from_db()
+        self.assertEqual(self.product.total_quantity, 20)
+
+        self._save_items(
+            self.suggestion,
+            [
+                {
+                    "id": self.item.pk,
+                    "product_id": self.product.pk,
+                    "is_active": False,
+                    "reject_reason": RestockRejectReasonChoices.OUT_OF_STOCK,
+                }
+            ],
+        )
+
+        location.refresh_from_db()
+        self.assertEqual(location.quantity, 20)
+        self.product.refresh_from_db()
+        self.assertEqual(self.product.total_quantity, 20)
 
 
 class PmixAndApprovalTests(TestCase):

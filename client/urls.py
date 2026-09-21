@@ -9,9 +9,9 @@ from client.views import (
     CompanyViewSet,
     OrderItemViewSet,
     OrderViewSet,
+    ProductSubstituteViewSet,
     ShipmentViewSet,
     ShippingReportViewSet,
-    ShipStationTrackingWebhookView,
 )
 from client.views.restock_suggestion import (
     RestockSuggestionItemViewSet,
@@ -49,6 +49,11 @@ router.register(
     basename="restock-suggestion-item",
 )
 router.register(
+    r"product-substitutes",
+    ProductSubstituteViewSet,
+    basename="product-substitute",
+)
+router.register(
     r"additional-store-info",
     ClientAdditionalStoreInfoViewSet,
     basename="client-additional-store-info",
@@ -60,10 +65,5 @@ urlpatterns += [
         "additional-store-info/<int:client_id>/",
         ClientAdditionalStoreInfoViewSet.as_view({"get": "retrieve"}),
         name="client-additional-store-info",
-    ),
-    path(
-        "webhooks/shipstation/tracking/",
-        ShipStationTrackingWebhookView.as_view(),
-        name="shipstation-tracking-webhook",
     ),
 ]

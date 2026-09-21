@@ -7,7 +7,7 @@ from inventory.views import (
     InventoryReservationViewSet,
     ProductViewSet,
     ShopifyInventoryWebhookView,
-    StockMovementViewSet,
+    ShopifyLocationViewSet,
     generate_store_reorder,
 )
 
@@ -20,8 +20,10 @@ router.register(
     "finished-products", FinishedProductViewSet, basename="finished_product"
 )
 router.register("locations", InventoryLocationViewSet, basename="location")
-router.register("stock-movements", StockMovementViewSet, basename="stock_movements")
 router.register("reservations", InventoryReservationViewSet, basename="reservation")
+router.register(
+    "shopify-locations", ShopifyLocationViewSet, basename="shopify_location"
+)
 
 urlpatterns = router.urls + [
     path(

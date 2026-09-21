@@ -69,8 +69,6 @@ TOOLS_REQUIRE_APPROVAL = [
     # Customer Order ↔ Task linking
     "update_task_customer_order",
     "create_task_from_customer_order",
-    # Inventory write operations
-    "create_stock_movement",
     # Handoff write operations
     "create_handoff_checklist",
     "complete_handoff",
@@ -207,7 +205,6 @@ TOOLS_AUTO_APPROVE = [
     "get_inventory_product_details",
     "get_inventory_summary",
     "get_low_stock_products",
-    "get_stock_movements",
     "search_inventory_locations",
     # Billing read operations
     "search_invoices",
@@ -751,23 +748,6 @@ TOOL_FIELD_SCHEMAS = {
             "notes": {"type": "textarea", "required": False, "label": "Notes"},
         },
         "read_only": [],
-    },
-    "create_stock_movement": {
-        "editable": {
-            "quantity_delta": {"type": "number", "required": True, "label": "Quantity Change"},
-            "movement_type": {
-                "type": "select",
-                "required": True,
-                "label": "Movement Type",
-                "options": [
-                    {"value": "adjustment", "label": "Adjustment"},
-                    {"value": "shipment_in", "label": "Shipment In"},
-                    {"value": "shipment_out", "label": "Shipment Out"},
-                ],
-            },
-            "note": {"type": "textarea", "required": False, "label": "Note / Reason"},
-        },
-        "read_only": ["product_id", "location_id"],
     },
     "create_badge": {
         "editable": {

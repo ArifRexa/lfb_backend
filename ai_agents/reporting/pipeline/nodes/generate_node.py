@@ -46,7 +46,6 @@ KEY TABLE RELATIONSHIPS (use these exact FK column names):
 - project_task.project_id → project_project.id
 - project_timetracker.user_id → user_user.id
 - project_timetracker.task_id → project_task.id
-- inventory_stockmovement.product_id → inventory_product.id
 - inventory_inventorylocation.product_id → inventory_product.id
 
 CRITICAL COLUMN FACTS — do not guess, use only these:
@@ -61,7 +60,6 @@ CRITICAL COLUMN FACTS — do not guess, use only these:
 - project_timetracker: total_duration (INTERVAL), date (DateField, use this for period filtering)
 - inventory_product: alert_on_quantity = reorder threshold (NOT reorder_point). NO quantity_on_hand column.
 - inventory_inventorylocation: quantity = current stock at a location. SUM per product = total stock.
-- inventory_stockmovement: quantity_delta (positive=in, negative=out), performed_at (date). movement_type: adjustment/shipment_in/shipment_out
 
 DATE COLUMN GUIDE — use the right column per table:
 - billing_bill → bill_date
@@ -70,7 +68,6 @@ DATE COLUMN GUIDE — use the right column per table:
 - purchase_order_order → order_date or placed_at; delivered_at for lead time
 - project_task → completed_at (for completion), created_at (for creation)
 - project_timetracker → date (DateField)
-- inventory_stockmovement → performed_at
 - all others → created_at
 """
 

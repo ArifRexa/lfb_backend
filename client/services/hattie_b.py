@@ -217,40 +217,58 @@ def get_mapped_pmix_data(df: pd.DataFrame, skip_items: list[str] | None = None) 
 
 
 def _build_suggestion_quantity(
-    inventory_product: dict, qty: int
-) -> tuple[int | None, int | None]:
+    inventory_product: dict,
+    qty: int,
+    quantity_deficit: int | float | None = 0,
+) -> tuple[int, int | None, str]:
     """Compute suggested restock qty and reserve in-memory stock across stores.
 
-    Applies MOQ first, then caps by remaining available
-    (``in_hands_quantity - reserved_quantity``) when the product is matched in
-    inventory. Always reserves the final suggested amount so later stores see
-    what's left.
+    Adds the outstanding deficit to ``qty``, applies MOQ, then caps by remaining
+    available (``in_hands_quantity - reserved_quantity``) when the product is
+    matched in inventory. Always reserves the final suggested amount so later
+    stores see what's left.
 
     Returns:
-        ``(quantity_suggested, quantity_reserved)``. ``quantity_suggested`` is
-        ``None`` when matched inventory has no remaining available quantity
-        (caller should skip the store line). Unmatched products (no inventory
-        id) return sold/MOQ qty with ``quantity_reserved=None``.
+        ``(quantity_suggested, quantity_reserved, reject_reason)``.
+        ``reject_reason`` is empty when the line stands; otherwise it is
+        ``discontinued`` (matched product is inactive), ``overstock`` (negative
+        deficit) or ``out_of_stock`` (no remaining available quantity), and both
+        quantities come back as ``0``/``None`` with no reservation taken.
+        Unmatched products (no inventory id) return sold/MOQ qty with
+        ``quantity_reserved=None``.
     """
-    quantity_suggested = int(qty)
+    matched = bool(inventory_product.get("id"))
+
+    if not inventory_product.get("is_active", True):
+        return 0, None, RestockRejectReasonChoices.DISCONTINUED
+
+    deficit = (
+        0
+        if quantity_deficit is None or pd.isna(quantity_deficit)
+        else int(quantity_deficit)
+    )
+    if deficit < 0:
+        return 0, None, RestockRejectReasonChoices.OVERSTOCK
+
+    quantity_suggested = int(qty) + deficit
 
     if inv_moq := inventory_product.get("minimum_order_quantity"):
         if quantity_suggested < inv_moq:
             quantity_suggested = int(inv_moq)
 
-    if not inventory_product.get("id"):
-        return quantity_suggested, None
+    if not matched:
+        return quantity_suggested, None, ""
 
     in_hands = int(inventory_product.get("in_hands_quantity") or 0)
     reserved = int(inventory_product.get("reserved_quantity") or 0)
     available = max(0, in_hands - reserved)
 
     if available <= 0:
-        return None, None
+        return 0, None, RestockRejectReasonChoices.OUT_OF_STOCK
 
     quantity_suggested = min(quantity_suggested, available)
     inventory_product["reserved_quantity"] = reserved + quantity_suggested
-    return quantity_suggested, quantity_suggested
+    return quantity_suggested, quantity_suggested, ""
 
 
 def build_restock_suggestions_for_deficit_data(
@@ -268,15 +286,19 @@ def build_restock_suggestions_for_deficit_data(
     for i in deficit_df.to_dict(orient="records"):
         if i.get("deficit", 0) > 0:
             inventory_product = products_in_inventory.get(i.get("product_id"), {})
-            if not inventory_product.get("is_active", True):
-                # Discontinued products are never re-suggested from deficit.
-                continue
             if i.get("product_id") in products_in_inventory:
-                quantity_suggested, _quantity_reserved = _build_suggestion_quantity(
+                (
+                    quantity_suggested,
+                    _quantity_reserved,
+                    reject_reason,
+                ) = _build_suggestion_quantity(
                     inventory_product,
+                    0,
                     i.get("deficit", 0),
                 )
-                if quantity_suggested is not None and quantity_suggested > 0:
+                # A reason here means discontinued or out of stock: neither is
+                # ever re-suggested from deficit.
+                if not reject_reason and quantity_suggested > 0:
                     result.append(
                         _new_item(
                             toast_product_identifier=i.get(
@@ -381,30 +403,18 @@ def load_compound_restock_suggestions_with_product_information(
                 deficit_df_for_client, client_id, matched_product.get("id")
             )
 
-            quantity_suggested = int(item.quantity_suggested or 0)
-
-            if not matched_product.get("is_active", True):
+            (
+                quantity_suggested,
+                _quantity_reserved,
+                reject_reason,
+            ) = _build_suggestion_quantity(
+                matched_product,
+                int(item.quantity_suggested or 0),
+                quantity_deficit_for_old_rs,
+            )
+            if reject_reason:
                 item.is_active = False
-                item.reject_reason = RestockRejectReasonChoices.DISCONTINUED
-                quantity_suggested = 0
-            elif quantity_deficit_for_old_rs is not None:
-                if quantity_deficit_for_old_rs < 0:
-                    item.is_active = False
-                    item.reject_reason = RestockRejectReasonChoices.OVERSTOCK
-                    quantity_suggested = 0
-                else:
-                    quantity_suggested = quantity_suggested + int(
-                        quantity_deficit_for_old_rs
-                    )
-
-            if item.is_active:
-                quantity_suggested, _quantity_reserved = _build_suggestion_quantity(
-                    matched_product,
-                    quantity_suggested,
-                )
-                if quantity_suggested is None:
-                    item.is_active = False
-                    item.reject_reason = RestockRejectReasonChoices.OUT_OF_STOCK
+                item.reject_reason = reject_reason
 
             item.product_id = matched_product.get("id")
             item.product_name = (
@@ -442,8 +452,15 @@ DEFICIT_DF_COLUMNS = [
 ]
 
 
-def get_deficit_quantity_df_for_client(client_id: int | None = None):
+def get_deficit_quantity_df_for_client(
+    client_id: int | None = None,
+    exclude_restock_suggestion_id: int | None = None,
+):
     q = Q(restock_suggestion__client_id=client_id) if client_id else Q()
+    if exclude_restock_suggestion_id:
+        # Used when refreshing a suggestion so its own sold quantities are not
+        # counted inside the deficit that gets added back to them.
+        q &= ~Q(restock_suggestion_id=exclude_restock_suggestion_id)
 
     rows = []
     for item in (

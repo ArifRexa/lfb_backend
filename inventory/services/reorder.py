@@ -14,11 +14,10 @@ REORDER LOGIC:
   - Current stock level
   - alert_on_quantity threshold
   - Vendor lead_time_days
-  - Historical velocity (future: calculate from StockMovement history)
+  - Historical velocity (not available; suggestions are threshold-only)
 
 INTEGRATION POINTS:
 - inventory.models.Product (existing) — has alert_on_quantity, supplier FK
-- inventory.models.StockMovement (existing) — audit trail for velocity calc
 - notification.models.Notification (existing) — alerts
 - project.models.Task (existing) — creates restock tasks
 - purchase_order.models.Vendor (existing) — lead_time_days
@@ -28,15 +27,13 @@ ADD TO: inventory/services/reorder.py (new file)
 
 import logging
 from collections import defaultdict
-from datetime import timedelta
 from decimal import Decimal
 from typing import Optional
 
 from django.db import transaction
-from django.db.models import Sum, F, Q
 from django.utils import timezone
 
-from inventory.models import Product, InventoryLocation, StockMovement
+from inventory.models import Product, InventoryLocation
 from notification.constants import NotificationTypeChoices
 from notification.models import Notification
 from project.constants import TaskStatusChoices
@@ -164,22 +161,12 @@ class ReorderService:
 
         Calculates suggested reorder quantity based on:
         - Current stock vs threshold
-        - Velocity from last 30 days of StockMovement data
         - Vendor lead time
         """
         current_qty = product.quantity
         threshold = product.alert_on_quantity or 0
 
-        # Calculate velocity: units consumed per day over last 30 days
-        thirty_days_ago = timezone.now() - timedelta(days=30)
-        movements = StockMovement.objects.filter(
-            product=product,
-            movement_type="shipment_out",
-            performed_at__gte=thirty_days_ago,
-        ).aggregate(total_out=Sum("quantity_delta"))
-
-        total_out = abs(movements["total_out"] or 0)
-        daily_velocity = total_out / 30 if total_out > 0 else 0
+        daily_velocity = 0
 
         # Vendor lead time
         lead_time = (

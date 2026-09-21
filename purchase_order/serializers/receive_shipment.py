@@ -8,12 +8,14 @@ from rest_framework import serializers
 from ai_agents.models import Badge, BadgeResolutionMethod, BadgeType
 from app.schemas import PackageSchema
 from app.utils.serializers import BaseModelSerializer
-from inventory.constants import MovementTypeChoices, VariantTypeChoices
-from inventory.models import Product, StockMovement
+from inventory.constants import VariantTypeChoices
+from inventory.models import Product
+from inventory.models.warehouse import Location
 from inventory.serializers import (
     InventoryReservationMiniSerializer,
     ProductBasicInfoSerializer,
 )
+from inventory.services.locations import add_on_hand
 from inventory.services.reservation import sync_incoming_for_po_items
 from purchase_order.constants import OrderStatusChoices
 from purchase_order.models import Order, OrderItem
@@ -85,41 +87,25 @@ class ReceiveShipmentSerializer(BaseModelSerializer):
             to_create_badges.append(badge)
             return Badge.objects.bulk_create(to_create_badges, ignore_conflicts=True)
 
-    def _create_stock_movements(self, items):
-        from inventory.serializers import StockMovementSerializer
-
-        staff = self.instance.staff
+    def _apply_received_stock(self, items):
         purchase_order = self.instance.purchase_order
-
-        to_create_stock_movements: list[StockMovement] = []
-
         product_deltas: dict[int, int] = {}
+        updated_locations = []
 
         for item in items:
-            product = item.get("purchase_order_item").product
-            product_deltas[product.id] = product_deltas.get(product.id, 0) + item.get(
-                "quantity"
+            po_item = item.get("purchase_order_item")
+            product = po_item.product
+            qty = int(item.get("quantity") or 0)
+            if qty <= 0:
+                continue
+            product_deltas[product.id] = product_deltas.get(product.id, 0) + qty
+            inventory_location = item.get("inventory_location")
+            location = (
+                inventory_location.location
+                if inventory_location is not None
+                else Location.get_default_location()
             )
-
-        for k, v in product_deltas.items():
-            stock_movement_data = {
-                "product": product,
-                "quantity_delta": v,
-                "staff": staff,
-                "movement_type": MovementTypeChoices.SHIPMENT_IN,
-                "location_changes": [
-                    {
-                        "location": item.get("inventory_location").location,
-                        "quantity_delta": v,
-                    }
-                ],
-            }
-            stock_movement_instance = (
-                StockMovementSerializer().get_stock_movement_instance(
-                    validated_data=stock_movement_data
-                )
-            )
-            to_create_stock_movements.append(stock_movement_instance)
+            updated_locations.append(add_on_hand(product, location, qty))
 
         if purchase_order and product_deltas:
             to_update_items: list[OrderItem] = []
@@ -136,9 +122,6 @@ class ReceiveShipmentSerializer(BaseModelSerializer):
                     to_update_items, fields=["received_quantity", "updated_at"]
                 )
                 sync_incoming_for_po_items(to_update_items)
-        created_stock_movements = StockMovement.objects.bulk_create(
-            to_create_stock_movements
-        )
         if purchase_order:
             is_fully_received = not OrderItem.objects.filter(
                 order=purchase_order, received_quantity__lt=F("quantity")
@@ -146,7 +129,7 @@ class ReceiveShipmentSerializer(BaseModelSerializer):
             if is_fully_received:
                 purchase_order.status = OrderStatusChoices.PROCESSED
                 purchase_order.save(update_fields=["status"])
-        return created_stock_movements
+        return updated_locations
 
     def _upsert_items(self, items: list):
         if items is None:
@@ -192,7 +175,7 @@ class ReceiveShipmentSerializer(BaseModelSerializer):
         receive_shipment = super().create(validated_data)
         self.instance = receive_shipment
         self._upsert_items(items)
-        self._create_stock_movements(items)
+        self._apply_received_stock(items)
         self._create_non_weight_badge_for_products(items)
         return receive_shipment
 
@@ -203,7 +186,7 @@ class ReceiveShipmentSerializer(BaseModelSerializer):
         items = validated_data.pop("items", [])
         receive_shipment = super().update(instance, validated_data)
         self._upsert_items(items)
-        self._create_stock_movements(items)
+        self._apply_received_stock(items)
         return receive_shipment
 
 

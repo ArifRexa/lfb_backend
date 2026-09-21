@@ -2,7 +2,7 @@
 Inventory Agent
 
 Domain agent for inventory management.
-Handles product search, stock levels, low-stock monitoring, and stock movements.
+Handles product search, stock levels, and low-stock monitoring.
 
 Unified agent contract:
 - get_llm_decision(user_message, state) -> decision dict
@@ -33,8 +33,6 @@ from ai_agents.tools.inventory_tools import (
     GetInventoryProductDetailsTool,
     GetInventorySummaryTool,
     GetLowStockProductsTool,
-    CreateStockMovementTool,
-    GetStockMovementsTool,
     SearchLocationsTool,
 )
 from ai_agents.tools.inventory_extensions import (
@@ -93,8 +91,6 @@ class InventoryAgent:
             GetInventoryProductDetailsTool(),
             GetInventorySummaryTool(),
             GetLowStockProductsTool(),
-            CreateStockMovementTool(),
-            GetStockMovementsTool(),
             SearchLocationsTool(),
             SearchClientsTool(),
             RememberPreferenceTool(),
@@ -123,7 +119,7 @@ class InventoryAgent:
 Today is {today}.
 {context_section}
 You handle all product inventory operations: searching products, checking stock levels,
-monitoring low-stock items, and creating stock movements.
+and monitoring low-stock items.
 
 **Available Tools:**
 
@@ -132,12 +128,6 @@ Product & Stock (Read):
 - get_inventory_product_details: Full product details including variants and stock levels
 - get_inventory_summary: Overall inventory summary — total products, total SKUs, total quantity, low-stock count
 - get_low_stock_products: List products below their reorder threshold
-
-Stock Movements:
-- create_stock_movement: Record a stock adjustment, shipment in, or shipment out (HITL required)
-  Movement types: adjustment, shipment_in, shipment_out
-  REQUIRES: product_id and location_id
-- get_stock_movements: View movement history for a product, optionally filtered by source, movement_type, or staff_id
 
 Locations:
 - search_inventory_locations: Search warehouse/storage locations
@@ -183,12 +173,6 @@ Client helpers:
 1. Use search_inventory_products with query string
 2. Filters: client_id, supplier_id, brand, category
 3. Returns: id, name, sku, brand, category, supplier, variant_count, total_quantity, alert_on_quantity
-
-**Workflow for stock adjustments:**
-1. Search for the product to get product_id
-2. Search locations to get location_id (if not known)
-3. Call create_stock_movement with product_id, location_id, quantity_delta, movement_type, and note
-4. Confirm the movement was recorded
 
 **Low-stock monitoring:**
 - Use get_low_stock_products to see items below reorder threshold

@@ -2,30 +2,99 @@ import logging
 from collections import defaultdict
 from collections.abc import Iterable
 
-from celery.app import task
-from django.db.models import Q
+from django.db import transaction
+from django.db.models import Q, Sum
 from django.utils import timezone
 
-from inventory.integration.shopify import set_inventory_quantities
-from inventory.integration.shopify.queries import get_inventory_by_sku
-from inventory.models import FinishedProduct, InventoryLocation, Location
+from client.models import Company
+from inventory.integration.shopify import (
+    normalize_store_code,
+    set_inventory_quantities,
+)
+from inventory.integration.shopify.queries import (
+    get_inventory_by_sku,
+    list_shopify_locations,
+)
+from inventory.integration.shopify.schemas import ShopifyInventoryLocationData
+from inventory.models import (
+    FinishedProduct,
+    InventoryLocation,
+    Location,
+    Product,
+    ShopifyLocation,
+)
 from inventory.schemas import (
     InventoryLocationShopifyIntegrationSchema,
     ProductShopifyIntegrationSchema,
 )
+from user.models import ClientUser
 
 logger = logging.getLogger(__name__)
 
 
-def _integration_value(integration, key):
-    if integration is None:
-        return None
-    if isinstance(integration, dict):
-        return integration.get(key)
-    return getattr(integration, key, None)
-
-
 class ShopifyInventoryService:
+    @staticmethod
+    def _company_for_store_code(shopify_store_code: str) -> Company:
+        company = Company.objects.filter(
+            shopify_store_code__iexact=shopify_store_code
+        ).first()
+        if company is not None:
+            return company
+        client_user = (
+            ClientUser.objects.filter(shopify_store_code__iexact=shopify_store_code)
+            .exclude(company__isnull=True)
+            .select_related("company")
+            .first()
+        )
+        if client_user is not None and client_user.company is not None:
+            return client_user.company
+        raise ValueError(
+            f"Company not found for Shopify store code: {shopify_store_code}"
+        )
+
+    @staticmethod
+    def pull_shopify_locations(
+        shopify_store_code: str, update_locations: bool = True
+    ) -> ShopifyInventoryLocationData:
+        data = list_shopify_locations(shopify_store_code)
+        if not update_locations:
+            return data
+
+        company = ShopifyInventoryService._company_for_store_code(shopify_store_code)
+        now = timezone.now()
+        shopify_ids = [location.id for location in data.locations]
+        existing = {
+            location.shopify_location_id: location
+            for location in ShopifyLocation.objects.filter(
+                shopify_location_id__in=shopify_ids
+            )
+        }
+        to_create: list[ShopifyLocation] = []
+        to_update: list[ShopifyLocation] = []
+        for location in data.locations:
+            if obj := existing.get(location.id):
+                obj.name = location.name
+                obj.last_sync_at = now
+                to_update.append(obj)
+            else:
+                to_create.append(
+                    ShopifyLocation(
+                        company=company,
+                        shopify_location_id=location.id,
+                        name=location.name,
+                        last_sync_at=now,
+                    )
+                )
+
+        with transaction.atomic():
+            if to_create:
+                ShopifyLocation.objects.bulk_create(to_create)
+            if to_update:
+                ShopifyLocation.objects.bulk_update(
+                    to_update, ["name", "last_sync_at"]
+                )
+        return data
+
     @staticmethod
     def pull_shopify_inventory_to_finished_products(
         shopify_store_code: str,
@@ -112,58 +181,152 @@ class ShopifyInventoryService:
             deleted_product_ids = set(
                 stale_locations.values_list("product_id", flat=True)
             )
-            stale_locations.delete()
+            # Pulled from Shopify: never echo these writes back to Shopify.
+            InventoryLocation.objects.bulk_delete(
+                list(stale_locations), update_shopify=False
+            )
             if to_update_inventory_locations:
                 InventoryLocation.objects.bulk_update(
                     to_update_inventory_locations,
                     ["shopify_integration", "quantity"],
+                    update_shopify=False,
                 )
             if to_create_inventory_locations:
-                InventoryLocation.objects.bulk_create(to_create_inventory_locations)
+                InventoryLocation.objects.bulk_create(
+                    to_create_inventory_locations, update_shopify=False
+                )
             if deleted_product_ids:
                 recompute_product_reserved(deleted_product_ids)
 
     @staticmethod
-    def push_shopify_inventory_from_scout(
-        inventory_locations: Iterable[InventoryLocation],
-        shopify_store_code: str,
-    ) -> dict | None:
-        grouped: dict[tuple, int] = defaultdict(int)
-        for inventory_location in inventory_locations:
-            shopify_integration_location_data = (
-                InventoryLocationShopifyIntegrationSchema.model_validate(
-                    inventory_location.shopify_integration
-                )
+    def push_shopify_inventory_for_pairs(
+        pairs: Iterable[tuple[int | None, int | None]],
+    ) -> None:
+        """Hard-set Shopify quantities for ``(product_id, shopify_location_id)`` pairs.
+
+        Several ``InventoryLocation`` rows (e.g. Warehouse 1 and Warehouse 2) can
+        map to the same ``ShopifyLocation``; the quantity pushed for a pair is the
+        sum of ``quantity`` over all rows of that product at that Shopify location.
+        Pairs with no remaining rows are pushed as ``0``.
+        """
+        clean_pairs = {
+            (int(product_id), int(shopify_location_id))
+            for product_id, shopify_location_id in pairs or ()
+            if product_id is not None and shopify_location_id is not None
+        }
+        if not clean_pairs:
+            return
+
+        product_ids = {product_id for product_id, _ in clean_pairs}
+        shopify_location_ids = {location_id for _, location_id in clean_pairs}
+
+        shopify_locations = {
+            location.pk: location
+            for location in ShopifyLocation.objects.filter(
+                pk__in=shopify_location_ids
+            ).select_related("company")
+        }
+        inventory_item_ids: dict[int, int | str] = {}
+        for product in Product.objects.filter(pk__in=product_ids):
+            integration = ProductShopifyIntegrationSchema.model_validate(
+                product.shopify_integration or {}
             )
-            shopify_integration_product_data = (
-                ProductShopifyIntegrationSchema.model_validate(
-                    inventory_location.product.shopify_integration
-                )
-            )
-            if (
-                not shopify_integration_location_data.is_valid
-                or not shopify_integration_product_data.is_valid
-            ):
+            if integration.is_valid:
+                inventory_item_ids[product.pk] = integration.inventory_item_id
+            else:
                 logger.warning(
-                    "Skipping inventory location %s; missing Shopify inventory_item_id or location id",
-                    getattr(inventory_location, "pk", None),
+                    "Skipping Shopify push for product %s; missing inventory_item_id",
+                    product.pk,
+                )
+
+        totals: dict[tuple[int, int], int] = defaultdict(int)
+        rows = (
+            InventoryLocation.objects.filter(
+                product_id__in=product_ids,
+                shopify_location_id__in=shopify_location_ids,
+            )
+            .values("product_id", "shopify_location_id")
+            .annotate(total=Sum("quantity"))
+        )
+        for row in rows:
+            totals[(row["product_id"], row["shopify_location_id"])] = int(
+                row["total"] or 0
+            )
+
+        by_store: dict[str, list[dict]] = defaultdict(list)
+        for product_id, shopify_location_id in sorted(clean_pairs):
+            inventory_item_id = inventory_item_ids.get(product_id)
+            if inventory_item_id is None:
+                continue
+            shopify_location = shopify_locations.get(shopify_location_id)
+            if shopify_location is None:
+                logger.warning(
+                    "Skipping Shopify push; ShopifyLocation %s not found",
+                    shopify_location_id,
                 )
                 continue
-
-            inventory_item_id = shopify_integration_product_data.inventory_item_id
-            location_id = shopify_integration_location_data.id
-            grouped[(inventory_item_id, location_id)] += int(
-                inventory_location.quantity or 0
+            store_code = normalize_store_code(
+                shopify_location.company.shopify_store_code or ""
+            )
+            if not store_code:
+                logger.warning(
+                    "Skipping Shopify push for ShopifyLocation %s; company %s has no store code",
+                    shopify_location_id,
+                    shopify_location.company_id,
+                )
+                continue
+            by_store[store_code].append(
+                {
+                    "inventoryItemId": inventory_item_id,
+                    "locationId": shopify_location.shopify_location_id,
+                    "quantity": totals.get((product_id, shopify_location_id), 0),
+                }
             )
 
-        quantities = [
-            {
-                "inventoryItemId": inventory_item_id,
-                "locationId": location_id,
-                "quantity": quantity,
-            }
-            for (inventory_item_id, location_id), quantity in grouped.items()
-        ]
-        if not quantities:
-            return None
-        return set_inventory_quantities(shopify_store_code, quantities)
+        for store_code, quantities in by_store.items():
+            try:
+                set_inventory_quantities(store_code, quantities)
+            except Exception:
+                logger.exception(
+                    "Failed to push Shopify inventory for store %s: %s",
+                    store_code,
+                    quantities,
+                )
+
+    @staticmethod
+    def schedule_push(pairs: Iterable[tuple[int | None, int | None]]) -> None:
+        """Push the given pairs after the current transaction commits.
+
+        Pushes scheduled inside the same transaction are merged into a single
+        callback, so e.g. location writes that update one row and delete
+        another result in one Shopify call per store.
+        """
+        frozen = {
+            (product_id, shopify_location_id)
+            for product_id, shopify_location_id in pairs or ()
+            if product_id is not None and shopify_location_id is not None
+        }
+        if not frozen:
+            return
+
+        connection = transaction.get_connection()
+        if connection.in_atomic_block:
+            # ``run_on_commit`` holds ``(savepoint_ids, func, robust)`` entries and
+            # is discarded on rollback, so merging into a pending callback there
+            # cannot leak pairs into a later transaction.
+            for entry in getattr(connection, "run_on_commit", ()):
+                func = entry[1]
+                if isinstance(func, _PendingShopifyPush):
+                    func.pairs |= frozen
+                    return
+        transaction.on_commit(_PendingShopifyPush(frozen))
+
+
+class _PendingShopifyPush:
+    """on_commit callable accumulating pairs scheduled within one transaction."""
+
+    def __init__(self, pairs: set[tuple[int, int]]):
+        self.pairs = set(pairs)
+
+    def __call__(self) -> None:
+        ShopifyInventoryService.push_shopify_inventory_for_pairs(self.pairs)

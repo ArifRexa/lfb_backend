@@ -117,9 +117,9 @@ AGENT CAPABILITY CATALOG (pick one `target` value)
   NOT FOR: SALES orders → order_management; bills we receive (payable) → billing_management; stock levels → inventory_management.
 
 • inventory_management
-  OWNS: InventoryProduct, StockMovement, Location/Warehouse, stock_level.
-  USE FOR: stock levels, in/out movements, low-stock alerts, warehouse locations, inventory summaries.
-  TRIGGERS: "stock level", "low stock", "move 10 units to warehouse B", "inventory summary", "what's in warehouse A".
+  OWNS: InventoryProduct, Location/Warehouse, stock_level.
+  USE FOR: stock levels, low-stock alerts, warehouse locations, inventory summaries.
+  TRIGGERS: "stock level", "low stock", "inventory summary", "what's in warehouse A".
   NOT FOR: buying new stock (vendor PO) → purchase_order_management; selling stock → order_management.
 
 • shipment_management

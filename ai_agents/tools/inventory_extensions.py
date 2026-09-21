@@ -13,7 +13,7 @@ Adds:
 All writes are registered for HITL approval in ai_agents/hitl/config.py.
 Hard deletes are intentionally not exposed — use the *_is_active tools instead
 because Product and Location are referenced by orders, POs, shipments, and
-stock movement history.
+inventory locations.
 """
 
 from decimal import Decimal, InvalidOperation
@@ -618,7 +618,8 @@ class AddVariantToProductTool(BaseTool):
         quantity_delta: Optional[int],
         location_id: Optional[int],
     ) -> Dict[str, Any]:
-        from inventory.models import StockMovement, InventoryLocation as InvLoc, Location
+        from inventory.models import Location
+        from inventory.services.locations import add_on_hand
 
         try:
             parent = Product.objects.get(id=parent_product_id, parent__isnull=True)
@@ -665,23 +666,7 @@ class AddVariantToProductTool(BaseTool):
             )
 
             if quantity_delta is not None and location is not None:
-                current_qty = variant.inventory_locations.aggregate(t=Sum("quantity"))["t"] or 0
-                movement = StockMovement(
-                    product=variant,
-                    movement_type="adjustment",
-                    quantity_delta=quantity_delta,
-                    quantity_before=current_qty,
-                    note="Initial stock from variant creation",
-                    source="manual",
-                )
-                movement.location_changes = [
-                    InvLoc(
-                        product=variant,
-                        location=location,
-                        quantity_delta=quantity_delta,
-                    )
-                ]
-                movement.save()
+                add_on_hand(variant, location, quantity_delta)
 
         return {
             "success": True,
@@ -767,7 +752,8 @@ class CreateInventoryProductWithStockTool(BaseTool):
         alert_on_quantity: Optional[int],
         variants: Optional[List[dict]],
     ) -> Dict[str, Any]:
-        from inventory.models import StockMovement, InventoryLocation as InvLoc, Location
+        from inventory.models import Location
+        from inventory.services.locations import add_on_hand
 
         client = None
         if client_id is not None:
@@ -858,24 +844,7 @@ class CreateInventoryProductWithStockTool(BaseTool):
                     except Location.DoesNotExist:
                         return {"error": f"Location {var_loc_id} not found"}
 
-                    current_qty = variant.inventory_locations.aggregate(t=Sum("quantity"))["t"] or 0
-                    movement = StockMovement(
-                        product=variant,
-                        movement_type="adjustment",
-                        quantity_delta=var_qty_delta,
-                        quantity_before=current_qty,
-                        note="Initial stock from product creation",
-                        source="manual",
-                    )
-                    movement.location_changes = [
-                        InvLoc(
-                            product=variant,
-                            location=location,
-                            quantity_delta=var_qty_delta,
-                        )
-                    ]
-                    movement.save()
-                    variant._inventory_locations = movement.location_changes
+                    add_on_hand(variant, location, var_qty_delta)
 
                 created_variants.append({
                     "id": variant.id,

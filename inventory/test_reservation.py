@@ -499,6 +499,87 @@ class PurchaseOrderIncomingTests(TestCase):
         self.assertEqual(location.client_id, self.client_user.pk)
         self.assertEqual(location.quantity_incoming, 3)
 
+    def test_accept_incoming_full_adds_on_hand(self):
+        item = POItem.objects.create(
+            order=self.po, product=self.product, quantity=10, client_order_item=self.co_item
+        )
+        row = self._incoming(item).get()
+
+        accepted = svc.accept_incoming(row)
+
+        self.inv.refresh_from_db()
+        item.refresh_from_db()
+        self.po.refresh_from_db()
+        self.assertEqual(self.inv.quantity, 12)
+        self.assertEqual(item.received_quantity, 10)
+        self.assertEqual(accepted.status, ReservationStatusChoices.FULFILLED)
+        self.assertEqual(self.inv.quantity_incoming, 0)
+        self.assertEqual(self.po.status, POStatus.PROCESSED)
+
+    def test_accept_incoming_partial(self):
+        item = POItem.objects.create(
+            order=self.po, product=self.product, quantity=10, client_order_item=self.co_item
+        )
+        row = self._incoming(item).get()
+
+        accepted = svc.accept_incoming(row, quantity=4)
+
+        self.inv.refresh_from_db()
+        item.refresh_from_db()
+        self.assertEqual(self.inv.quantity, 6)
+        self.assertEqual(item.received_quantity, 4)
+        self.assertEqual(accepted.status, ReservationStatusChoices.ACTIVE)
+        self.assertEqual(accepted.quantity, 6)
+        self.assertEqual(self.inv.quantity_incoming, 6)
+        self.po.refresh_from_db()
+        self.assertNotEqual(self.po.status, POStatus.PROCESSED)
+
+    def test_accept_incoming_quantity_too_large(self):
+        item = POItem.objects.create(
+            order=self.po, product=self.product, quantity=10, client_order_item=self.co_item
+        )
+        row = self._incoming(item).get()
+        with self.assertRaises(ValueError):
+            svc.accept_incoming(row, quantity=99)
+
+    def test_reject_incoming_does_not_add_stock_or_revive(self):
+        item = POItem.objects.create(
+            order=self.po, product=self.product, quantity=10, client_order_item=self.co_item
+        )
+        row = self._incoming(item).get()
+
+        rejected = svc.reject_incoming(row)
+
+        self.inv.refresh_from_db()
+        item.refresh_from_db()
+        self.assertEqual(rejected.status, ReservationStatusChoices.REJECTED)
+        self.assertEqual(self.inv.quantity, 2)
+        self.assertEqual(item.received_quantity, 0)
+        self.assertEqual(self.inv.quantity_incoming, 0)
+
+        item.save()
+        self.assertFalse(
+            self._incoming(item).filter(status=ReservationStatusChoices.ACTIVE).exists()
+        )
+        self.assertEqual(
+            self._incoming(item).get().status, ReservationStatusChoices.REJECTED
+        )
+
+    def test_quantity_increase_after_reject_creates_only_extra(self):
+        item = POItem.objects.create(
+            order=self.po, product=self.product, quantity=10, client_order_item=self.co_item
+        )
+        svc.reject_incoming(self._incoming(item).get())
+
+        item.quantity = 15
+        item.save()
+        active = self._incoming(item).filter(status=ReservationStatusChoices.ACTIVE).get()
+        self.assertEqual(active.quantity, 5)
+        self.assertEqual(
+            self._incoming(item).filter(status=ReservationStatusChoices.REJECTED).count(),
+            1,
+        )
+
 
 class ShopifyPullTests(TestCase):
     def setUp(self):
@@ -602,7 +683,7 @@ class InventoryReservationViewSetTests(APITestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         rows = response.data["results"]
         self.assertEqual(len(rows), 1)
-        self.assertEqual(rows[0]["product"], self.product.pk)
+        self.assertEqual(rows[0]["product"]["id"], self.product.pk)
         self.assertEqual(rows[0]["source_type"], "restock_suggestion_item")
         self.assertEqual(rows[0]["quantity"], 4)
 
@@ -627,3 +708,148 @@ class InventoryReservationViewSetTests(APITestCase):
         response = self.client.get(self.url, {"search": self.product.sku})
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(response.data["count"], 1)
+
+    def test_create_is_not_allowed(self):
+        response = self.client.post(self.url, {}, format="json")
+        self.assertEqual(response.status_code, status.HTTP_405_METHOD_NOT_ALLOWED)
+
+    def test_accept_reserved_kind_is_rejected(self):
+        row = _active(restock_suggestion_item=self.line).get()
+        response = self.client.post(
+            f"{self.url}{row.pk}/accept/", {}, format="json"
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_reject_reserved_kind_is_rejected(self):
+        row = _active(restock_suggestion_item=self.line).get()
+        response = self.client.post(
+            f"{self.url}{row.pk}/reject/", {}, format="json"
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+
+class IncomingReservationActionAPITests(APITestCase):
+    url = "/api/v1/inventory/reservations/"
+
+    def setUp(self):
+        self.staff = User.objects.create_user(
+            email=f"staff{_uid()}@example.com",
+            username=f"staff{_uid()}",
+            name="Staff",
+            password="testpass",
+            role=UserRoleChoices.ADMIN,
+        )
+        self.client_user = _client()
+        self.product = _product(self.client_user, sku=f"SKU-{_uid()}")
+        self.inv = _stock(self.product, _location("A"), 2, client=self.client_user)
+        self.vendor = Vendor.objects.create(name=f"Vendor {_uid()}")
+        self.co = COrder.objects.create(client=self.client_user)
+        self.co_item = COItem.objects.create(
+            order=self.co, product=self.product, quantity=10
+        )
+        self.po = POrder.objects.create(
+            vendor=self.vendor, order_date=date.today(), sale_order=self.co
+        )
+        self.item = POItem.objects.create(
+            order=self.po,
+            product=self.product,
+            quantity=10,
+            client_order_item=self.co_item,
+        )
+        self.row = InventoryReservation.objects.get(
+            purchase_order_item=self.item, kind=ReservationKindChoices.INCOMING
+        )
+        self.client.force_authenticate(user=self.staff)
+
+    def test_accept_partial_adds_on_hand(self):
+        response = self.client.post(
+            f"{self.url}{self.row.pk}/accept/",
+            {"quantity": 4},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["status"], ReservationStatusChoices.ACTIVE)
+        self.assertEqual(response.data["quantity"], 6)
+
+        self.inv.refresh_from_db()
+        self.item.refresh_from_db()
+        self.assertEqual(self.inv.quantity, 6)
+        self.assertEqual(self.item.received_quantity, 4)
+        self.assertEqual(self.inv.quantity_incoming, 6)
+
+    def test_accept_full_fulfills(self):
+        response = self.client.post(
+            f"{self.url}{self.row.pk}/accept/", {}, format="json"
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["status"], ReservationStatusChoices.FULFILLED)
+
+        self.inv.refresh_from_db()
+        self.item.refresh_from_db()
+        self.po.refresh_from_db()
+        self.assertEqual(self.inv.quantity, 12)
+        self.assertEqual(self.item.received_quantity, 10)
+        self.assertEqual(self.inv.quantity_incoming, 0)
+        self.assertEqual(self.po.status, POStatus.PROCESSED)
+
+    def test_reject_deactivates(self):
+        response = self.client.post(
+            f"{self.url}{self.row.pk}/reject/", {}, format="json"
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["status"], ReservationStatusChoices.REJECTED)
+
+        self.inv.refresh_from_db()
+        self.item.refresh_from_db()
+        self.assertEqual(self.inv.quantity, 2)
+        self.assertEqual(self.item.received_quantity, 0)
+        self.assertEqual(self.inv.quantity_incoming, 0)
+
+        again = self.client.post(
+            f"{self.url}{self.row.pk}/reject/", {}, format="json"
+        )
+        self.assertEqual(again.status_code, status.HTTP_400_BAD_REQUEST)
+
+
+class InventoryLocationViewSetGeneratedFieldTests(APITestCase):
+    """PATCH responses must reflect DB-computed ``quantity_available``."""
+
+    def setUp(self):
+        self.staff = User.objects.create_user(
+            email=f"staff{_uid()}@example.com",
+            username=f"staff{_uid()}",
+            name="Staff",
+            password="testpass",
+            role=UserRoleChoices.ADMIN,
+        )
+        self.client_user = _client()
+        self.product = _product(self.client_user, sku=f"SKU-{_uid()}")
+        self.warehouse = _location("Warehouse", ordering=1)
+        self.inv = _stock(self.product, self.warehouse, 556, client=self.client_user)
+        self.suggestion = _suggestion(self.client_user)
+        self.line = _line(self.suggestion, self.product, accepted=14)
+        svc.set_reserved_quantity(
+            self.product,
+            14,
+            client_id=self.client_user.pk,
+            restock_suggestion_item=self.line,
+        )
+        self.client.force_authenticate(user=self.staff)
+
+    def test_patch_quantity_returns_fresh_quantity_available(self):
+        self.inv.refresh_from_db()
+        self.assertEqual(self.inv.quantity_available, 556 - 14)
+
+        response = self.client.patch(
+            f"/api/v1/inventory/locations/{self.inv.pk}/",
+            {"quantity": 44},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["quantity"], 44)
+        self.assertEqual(response.data["quantity_reserved"], 14)
+        self.assertEqual(response.data["quantity_available"], 44 - 14)
+        self.assertEqual(
+            response.data["quantity_available"],
+            InventoryLocation.objects.get(pk=self.inv.pk).quantity_available,
+        )

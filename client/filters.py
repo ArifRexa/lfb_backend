@@ -8,6 +8,7 @@ from client.models import (
     Company,
     Order,
     OrderItem,
+    ProductSubstitute,
     RestockSuggestion,
     RestockSuggestionItem,
     Shipment,
@@ -35,15 +36,22 @@ class OrderFilterSet(BaseModelFilterSet):
     is_confirmed = filters.BooleanFilter(method="filter_is_confirmed")
     status = filters.BaseCSVFilter(field_name="status", lookup_expr="in")
     client = filters.BaseCSVFilter(field_name="client", lookup_expr="in")
+    company = filters.NumberFilter(field_name="client__company_id")
 
     def filter_is_confirmed(self, queryset, name, value):
         if value:
             return queryset.filter(confirmed_at__isnull=False)
         return queryset.filter(confirmed_at__isnull=True)
 
+    has_task = filters.BooleanFilter(
+        field_name="task",
+        lookup_expr="isnull",
+        exclude=True,
+    )
+
     class Meta:
         model = Order
-        fields = ["client", "is_confirmed", "project", "status"]
+        fields = ["client", "company", "is_confirmed", "project", "status", "task"]
 
 
 class OrderItemFilterSet(BaseModelFilterSet):
@@ -115,6 +123,24 @@ class RestockSuggestionItemFilterSet(BaseModelFilterSet):
             "reject_reason",
             "status",
             "client",
+        ]
+
+
+class ProductSubstituteFilterSet(BaseModelFilterSet):
+    product = filters.BaseCSVFilter(field_name="product", lookup_expr="in")
+    substitute = filters.BaseCSVFilter(field_name="substitute", lookup_expr="in")
+    is_active = filters.BooleanFilter()
+    client = filters.NumberFilter(field_name="product__client")
+    company = filters.NumberFilter(field_name="product__company")
+
+    class Meta:
+        model = ProductSubstitute
+        fields = [
+            "product",
+            "substitute",
+            "is_active",
+            "client",
+            "company",
         ]
 
 

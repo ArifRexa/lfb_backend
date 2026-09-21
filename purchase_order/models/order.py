@@ -9,7 +9,7 @@ from django.db.models.functions import Coalesce, NullIf
 from django.utils import timezone
 
 from app.utils.mixins.models import ModelManager, ModelMixin, ModelQuerySet
-from inventory.constants import MovementTypeChoices, shirt_size_order_case
+from inventory.constants import shirt_size_order_case
 from inventory.models import Product
 from project.models import Project
 from purchase_order.constants import OrderStatusChoices, VendorOverrideReasonChoices
@@ -356,21 +356,17 @@ class OrderItem(ModelMixin):
     #         )
     #     ]
 
-    def build_stock_movement_for_item_shipment(self, staff=None, note=""):
-        quantity_delta = self.received_quantity - self._old_received_quantity
-        product: Product = self.product
-        return product.build_stock_movement(
-            movement_type=MovementTypeChoices.SHIPMENT_OUT,
-            quantity_delta=quantity_delta,
-            staff=staff,
-            note=note,
-        )
-
     def receive_item_shipment(self, staff=None, note=""):
-        if stock_movement := self.build_stock_movement_for_item_shipment(
-            staff=staff, note=note
-        ):
-            stock_movement.save()
+        """Add the newly received units onto the default warehouse location."""
+        from inventory.models.warehouse import Location
+        from inventory.services.locations import add_on_hand
+
+        quantity_delta = self.received_quantity - self._old_received_quantity
+        if not quantity_delta:
+            return None
+        return add_on_hand(
+            self.product, Location.get_default_location(), quantity_delta
+        )
 
     def clean_client(self, value):
         if not value and self.order:

@@ -16,7 +16,6 @@ REPORTING_TABLES = {
     "project_task",
     "project_timetracker",
     "inventory_product",
-    "inventory_stockmovement",
     "inventory_inventorylocation",
     "user_user",
     "quoting_quote",

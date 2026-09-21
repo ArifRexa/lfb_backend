@@ -329,19 +329,6 @@ _TABLE_TOOL_CONFIGS: dict[str, dict] = {
             {"key": "is_active", "label": "Active", "kind": "status"},
         ],
     },
-    "get_stock_movements": {
-        "rows_key": "movements",
-        "title": "Stock movements",
-        "empty_message": "No movements recorded.",
-        "columns": [
-            {"key": "id", "label": "ID", "kind": "id"},
-            {"key": "movement_type", "label": "Type", "kind": "status"},
-            {"key": "quantity_delta", "label": "Δ Qty", "kind": "number"},
-            {"key": "source", "label": "Source", "kind": "badge"},
-            {"key": "staff", "label": "By"},
-            {"key": "performed_at", "label": "When", "kind": "date"},
-        ],
-    },
     "get_production_stage_by_purchase_order": {
         "rows_key": "tasks",
         "title": "Production stages for PO",

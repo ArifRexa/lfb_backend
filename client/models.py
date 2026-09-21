@@ -7,7 +7,17 @@ from typing import Any
 from django.contrib.contenttypes.fields import GenericRelation
 from django.contrib.postgres.fields import ArrayField
 from django.db import models, transaction
-from django.db.models import F, IntegerField, OuterRef, Prefetch, Subquery, Sum, Value
+from django.db.models import (
+    Case,
+    F,
+    IntegerField,
+    OuterRef,
+    Prefetch,
+    Subquery,
+    Sum,
+    Value,
+    When,
+)
 from django.db.models.functions import Cast, Coalesce, Concat, NullIf
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
@@ -31,6 +41,8 @@ from inventory.constants import (
     ReservationKindChoices,
     ReservationStatusChoices,
     shirt_size_order_case,
+    shirt_size_order_whens,
+    shirt_size_stripped_name,
 )
 from inventory.models import InventoryReservation, Product
 from learning.models import NameModelMixin
@@ -50,16 +62,25 @@ class OrderQuerySet(ModelQuerySet):
                 "items",
                 queryset=OrderItem.objects.select_related("product")
                 .alias(
-                    product_category=Coalesce(
-                        NullIf("product__category", Value("")),
-                        NullIf("product__parent__category", Value("")),
-                        NullIf("product__parent__parent__category", Value("")),
-                        Value(""),
+                    _name=Case(
+                        When(
+                            product__display_name=Value(""),
+                            then=F("product__name"),
+                        ),
+                        default=F("product__display_name"),
                     ),
-                    size_rank=shirt_size_order_case("product__parent__name"),
                 )
-                .order_by("product_category", "size_rank"),
-            ),
+                .alias(
+                    _sort_name=shirt_size_stripped_name("_name"),
+                    size_rank=Case(
+                        *shirt_size_order_whens("_name", match_suffix=True),
+                        *shirt_size_order_whens("product__parent__name"),
+                        default=Value(100),
+                        output_field=IntegerField(),
+                    ),
+                )
+                .order_by("_sort_name", "size_rank"),
+            )
         )
 
 
@@ -70,17 +91,64 @@ class ShipmentQuerySet(ModelQuerySet):
                 "items",
                 queryset=ShipmentItem.objects.select_related("product")
                 .alias(
-                    product_category=Coalesce(
-                        NullIf("product__category", Value("")),
-                        NullIf("product__parent__category", Value("")),
-                        NullIf("product__parent__parent__category", Value("")),
-                        Value(""),
+                    _name=Case(
+                        When(
+                            product__display_name=Value(""),
+                            then=F("product__name"),
+                        ),
+                        default=F("product__display_name"),
                     ),
-                    size_rank=shirt_size_order_case("product__parent__name"),
                 )
-                .order_by("product_category", "size_rank"),
-            ),
+                .alias(
+                    _sort_name=shirt_size_stripped_name("_name"),
+                    size_rank=Case(
+                        *shirt_size_order_whens("_name", match_suffix=True),
+                        *shirt_size_order_whens("product__parent__name"),
+                        default=Value(100),
+                        output_field=IntegerField(),
+                    ),
+                )
+                .order_by("_sort_name", "size_rank"),
+            )
         )
+
+
+class RestockSuggestionQuerySet(ModelQuerySet):
+    def with_items(self):
+        """Prefetch ordered items with product and derived quantity_reserved."""
+        return self.prefetch_related(
+            Prefetch(
+                "items",
+                queryset=RestockSuggestionItem.objects.with_quantity_reserved()
+                .select_related("product")
+                .alias(
+                    _name=Case(
+                        When(
+                            product__display_name=Value(""),
+                            then=F("product__name"),
+                        ),
+                        default=F("product__display_name"),
+                    ),
+                )
+                .alias(
+                    _sort_name=shirt_size_stripped_name("_name"),
+                    size_rank=Case(
+                        *shirt_size_order_whens("_name", match_suffix=True),
+                        *shirt_size_order_whens("product__parent__name"),
+                        default=Value(100),
+                        output_field=IntegerField(),
+                    ),
+                )
+                .order_by("_sort_name", "size_rank"),
+            )
+        )
+
+
+class RestockSuggestionManager(ModelManager):
+    queryset_class = RestockSuggestionQuerySet
+
+    def with_items(self):
+        return self.get_queryset().with_items()
 
 
 class ShipmentManager(ModelManager):
@@ -967,12 +1035,12 @@ class Shipment(ModelMixin):
         default="",
         help_text="Additional details about the current status of the shipment",
     )
-    recipient = models.CharField(
-        max_length=255,
-        blank=True,
-        default="",
-        help_text="Recipient name imported from ShipStation CSV",
-    )
+    # recipient = models.CharField(
+    #     max_length=255,
+    #     blank=True,
+    #     default="",
+    #     help_text="Recipient name imported from ShipStation CSV",
+    # )
 
     pending_at = models.DateTimeField(
         auto_now_add=True,
@@ -1060,7 +1128,6 @@ class Shipment(ModelMixin):
         decimal_places=3,
         null=True,
         blank=True,
-        default=Decimal(0),
         help_text="Actual Shipping amount of the shipment",
         db_comment="Actual Shipping amount of the shipment",
     )
@@ -1070,7 +1137,7 @@ class Shipment(ModelMixin):
             F("subtotal")
             + Coalesce(F("tax_amount"), Value(Decimal("0")))
             + Coalesce(
-                NullIf(F("shipping_amount_override"), Value(Decimal("0"))),
+                F("shipping_amount_override"),
                 F("shipping_amount"),
                 Value(Decimal("0")),
             )
@@ -1205,27 +1272,6 @@ class ShipmentItem(ModelMixin):
         output_field=models.DecimalField(max_digits=10, decimal_places=3),
         db_persist=True,
     )
-
-
-class RestockSuggestionQuerySet(ModelQuerySet):
-    def with_items(self):
-        """Prefetch ordered items with product and derived quantity_reserved."""
-        return self.prefetch_related(
-            Prefetch(
-                "items",
-                queryset=RestockSuggestionItem.objects.with_quantity_reserved()
-                .select_related("product")
-                .alias(size_rank=shirt_size_order_case("product__parent__name"))
-                .order_by("restock_suggestion_id", "size_rank", "id"),
-            )
-        )
-
-
-class RestockSuggestionManager(ModelManager):
-    queryset_class = RestockSuggestionQuerySet
-
-    def with_items(self):
-        return self.get_queryset().with_items()
 
 
 class RestockSuggestion(ModelMixin):
@@ -1412,6 +1458,7 @@ class RestockSuggestionItem(ModelMixin):
         blank=True,
         default="",
     )
+    rejected_at = models.DateTimeField(null=True, blank=True)
 
     history = HistoricalRecords()
     objects = RestockSuggestionItemManager()
@@ -1430,6 +1477,11 @@ class RestockSuggestionItem(ModelMixin):
             f"{self.product_name or self.toast_product_identifier} "
             f"x{self.quantity_accepted} (suggestion #{self.restock_suggestion_id})"
         )
+
+    def clean_rejected_at(self, value):
+        if self.reject_reason and not value:
+            return timezone.now()
+        return value
 
     @property
     def quantity_reserved(self) -> int:
@@ -1456,3 +1508,17 @@ class RestockSuggestionItem(ModelMixin):
         if not self.is_active:
             return 0
         return int(self.quantity_accepted or 0)
+
+
+class ProductSubstitute(ModelMixin):
+    product = models.ForeignKey(
+        Product, on_delete=models.CASCADE, related_name="substitutes"
+    )
+    substitute = models.ForeignKey(
+        Product, on_delete=models.CASCADE, related_name="substitute_for"
+    )
+    ordering = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        unique_together = ("product", "substitute")
+        ordering = ["ordering", "id"]
