@@ -8,6 +8,7 @@ from asgiref.sync import sync_to_async
 from langchain_core.tools import BaseTool
 from pydantic import BaseModel, Field
 
+from ai_agents.services.opportunity_conversation_intake import assess_conversational_intake
 from project.services.opportunity_intake import create_opportunity_from_intake
 
 
@@ -66,4 +67,15 @@ class CreateOpportunityFromConversationTool(BaseTool):
             payload["context_document"] = conversation
         if payload.get("source") == "":
             payload["source"] = "bravo_conversation"
+
+        readiness = assess_conversational_intake(payload)
+        if not readiness["ready"]:
+            return {
+                "success": False,
+                "status": readiness["status"],
+                "follow_up_questions": readiness["follow_up_questions"],
+                "message": (
+                    "Ask the user the follow-up questions before creating the opportunity."
+                ),
+            }
         return create_opportunity_from_intake(payload)

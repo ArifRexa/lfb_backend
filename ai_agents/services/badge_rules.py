@@ -2978,6 +2978,30 @@ def get_options_for_rule(rule_key: str, badge=None):
             },
         ]
 
+    if rule_key == "fireflies_prospect_opportunity_offer":
+        return [
+            {
+                "key": "accept_prospect_opportunity",
+                "label": "Create opportunity from meeting",
+                "handler": "create_opportunity_from_fireflies_prospect",
+                "args_schema": [
+                    {
+                        "name": "client_id",
+                        "type": "integer",
+                        "required": True,
+                        "label": "Client user ID",
+                    },
+                    {
+                        "name": "title",
+                        "type": "string",
+                        "required": False,
+                        "label": "Opportunity title",
+                    },
+                ],
+            },
+            DEFER_OPTION,
+        ]
+
     if rule_key.startswith("audit_"):
         from ai_agents.services.audit_rules import get_audit_options_for_rule
         return get_audit_options_for_rule(rule_key, badge=badge) or []

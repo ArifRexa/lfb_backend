@@ -719,6 +719,32 @@ def dismiss_email(badge, args: dict) -> dict:
     return {"dismissed": True}
 
 
+def create_opportunity_from_fireflies_prospect(badge, args: dict) -> dict:
+    """A9 — accept structured Fireflies prospect opportunity offer."""
+    meeting = badge.source_meeting
+    if meeting is None:
+        return {"error": "Badge has no source meeting"}
+    from integration.services.fireflies_opportunity_intake import (
+        accept_prospect_opportunity_offer,
+    )
+
+    client_id = args.get("client_id")
+    if not client_id:
+        raise ValueError("client_id is required")
+    result = accept_prospect_opportunity_offer(
+        meeting,
+        client_id=int(client_id),
+        title=args.get("title"),
+        intake_answers=args.get("intake_answers") or {},
+    )
+    if result.get("success"):
+        badge.resolve(
+            method="bravo",
+            note=f"Opportunity #{result.get('opportunity_id')} created from meeting",
+        )
+    return result
+
+
 def retry_email_digest(badge, args: dict) -> dict:
     """Re-queue AI processing for an email that failed digest."""
     from integration.tasks import process_email_with_ai_task
@@ -751,6 +777,7 @@ HANDLERS = {
     "confirm_task_estimate": confirm_task_estimate,
     "revise_task_estimated_hours": revise_task_estimated_hours,
     "mark_task_blocked": mark_task_blocked,
+    "create_opportunity_from_fireflies_prospect": create_opportunity_from_fireflies_prospect,
     # Bill / Invoice
     "link_bill_to_co": link_bill_to_co,
     "set_billing_address": set_billing_address,

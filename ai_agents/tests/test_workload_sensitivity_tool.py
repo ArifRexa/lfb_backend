@@ -75,5 +75,6 @@ class WorkloadSensitivityToolTests(TestCase):
         )
         self.assertEqual(via_tool.get("members_over_target"), direct.get("members_over_target"))
         self.assertEqual(len(via_tool.get("moves", [])), len(direct.get("moves", [])))
-        self.assertIn("limitations", via_tool)
-        self.assertTrue(via_tool["limitations"])
+        self.assertIn("recommendations", via_tool)
+        move_types = {m.get("move_type") for m in via_tool.get("recommendations", [])}
+        self.assertTrue(move_types.issubset({"reassign", "reschedule", "split"}))

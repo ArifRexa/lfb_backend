@@ -81,10 +81,14 @@ class WorkloadAnalyzeAPITests(APITestCase):
             "limitations",
         ):
             self.assertIn(key, response.data)
-        self.assertTrue(
-            any(m["move_type"] == "reassign" for m in response.data["moves"])
-            or response.data["summary"]["recommendation_count"] == 0
-        )
+        if response.data["summary"]["over_target_count"] > 0:
+            self.assertGreater(response.data["summary"]["recommendation_count"], 0)
+            self.assertTrue(
+                any(
+                    m["move_type"] in ("reassign", "reschedule", "split")
+                    for m in response.data["moves"]
+                )
+            )
 
     def test_client_forbidden(self):
         client_user = _make_user(role=UserRoleChoices.CLIENT)

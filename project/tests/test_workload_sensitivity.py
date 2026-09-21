@@ -134,7 +134,9 @@ class WorkloadSensitivityServiceTests(TestCase):
             target_utilization_pct=90.0,
         )
         moves_for_hot = [
-            m for m in result["moves"] if m["from_user_id"] == hot.pk
+            m
+            for m in result["moves"]
+            if m["from_user_id"] == hot.pk and m["move_type"] == "reassign"
         ]
         self.assertGreaterEqual(len(moves_for_hot), 2)
         ranked_ids = [m["task_id"] for m in moves_for_hot]

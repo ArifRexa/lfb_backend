@@ -39,15 +39,15 @@ class CreateOpportunityFromConversationToolTests(TestCase):
                 opportunity_type="merchandise",
                 scope_summary="Hoodies and tees",
                 intake_answers={
-                    "quantity": "500 units",
-                    "deadline": "October",
-                    "budget_range": "TBD",
+                    "client_relationship": "existing",
+                    "timeline": "standard — October delivery",
+                    "scope_size": "500 units merch run",
                 },
             )
         self.assertTrue(result.get("success"))
         opp = Opportunity.objects.get(pk=result["opportunity_id"])
         self.assertIn("Michael", opp.context_document)
-        self.assertEqual(opp.intake_answers.get("quantity"), "500 units")
+        self.assertEqual(opp.intake_answers.get("scope_size"), "500 units merch run")
         self.assertEqual(opp.opportunity_type, OpportunityTypeChoices.MERCHANDISE)
         self.assertIsNotNone(opp.assigned_pm_id)
         self.assertTrue(
@@ -67,3 +67,15 @@ class CreateOpportunityFromConversationToolTests(TestCase):
         )
         self.assertFalse(result.get("success"))
         self.assertEqual(Opportunity.objects.count(), before)
+
+    def test_follow_up_questions_when_intake_incomplete(self):
+        result = self.tool._run(
+            client_id=self.client_user.id,
+            title="Desert Sky phase 2",
+            conversation_text="notes only",
+            intake_answers={},
+        )
+        self.assertFalse(result.get("success"))
+        self.assertEqual(result.get("status"), "needs_followup")
+        self.assertGreaterEqual(len(result.get("follow_up_questions", [])), 2)
+        self.assertLessEqual(len(result.get("follow_up_questions", [])), 3)

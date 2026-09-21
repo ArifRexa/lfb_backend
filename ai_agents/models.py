@@ -1425,6 +1425,24 @@ class EstimationSignal(ModelMixin):
         )
 
 
+class TaskPlanLearningSnapshot(ModelMixin):
+    """Throttle A12 — periodic aggregate of TaskPlanFeedback by project_type."""
+
+    project_type = models.CharField(max_length=50, unique=True, db_index=True)
+    feedback_count = models.PositiveIntegerField(default=0)
+    actions = models.JSONField(default=dict, blank=True)
+    sample_reasons = models.JSONField(default=list, blank=True)
+    aggregated_at = models.DateTimeField()
+
+    class Meta:
+        verbose_name = "Task Plan Learning Snapshot"
+        verbose_name_plural = "Task Plan Learning Snapshots"
+        ordering = ["project_type"]
+
+    def __str__(self) -> str:
+        return f"PlanLearning {self.project_type} n={self.feedback_count}"
+
+
 class UtilizationAlertState(ModelMixin):
     """
     B11 fire-once state: tracks whether a user is currently above a utilisation threshold.

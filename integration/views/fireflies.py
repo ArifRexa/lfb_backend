@@ -278,6 +278,57 @@ class FirefliesViewSet(viewsets.GenericViewSet):
 
     @extend_schema(
         methods=["post"],
+        summary="Accept prospect opportunity offer",
+        description="Create an Opportunity from a new-prospect Fireflies meeting (A9).",
+        request={
+            "type": "object",
+            "properties": {
+                "client_id": {"type": "integer"},
+                "title": {"type": "string"},
+                "scope_summary": {"type": "string"},
+                "intake_answers": {"type": "object"},
+            },
+            "required": ["client_id"],
+        },
+        responses={200: {"type": "object"}},
+    )
+    @action(
+        detail=False,
+        methods=["post"],
+        url_path="meetings/(?P<meeting_id>[^/.]+)/prospect-opportunity",
+    )
+    def prospect_opportunity(self, request, meeting_id=None):
+        """Accept structured new-prospect opportunity offer."""
+        if not request.user or not request.user.is_authenticated:
+            return Response(
+                {"success": False, "error": "Authentication required"},
+                status=status.HTTP_401_UNAUTHORIZED,
+            )
+        from integration.services.fireflies_opportunity_intake import (
+            accept_prospect_opportunity_offer,
+        )
+
+        meeting = resolve_fireflies_meeting(meeting_id)
+        client_id = request.data.get("client_id")
+        if not client_id:
+            return Response(
+                {"success": False, "error": "client_id is required"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        result = accept_prospect_opportunity_offer(
+            meeting,
+            client_id=int(client_id),
+            title=request.data.get("title"),
+            scope_summary=request.data.get("scope_summary"),
+            intake_answers=request.data.get("intake_answers"),
+        )
+        http_status = (
+            status.HTTP_200_OK if result.get("success") else status.HTTP_400_BAD_REQUEST
+        )
+        return Response(result, status=http_status)
+
+    @extend_schema(
+        methods=["post"],
         summary="Reprocess Meeting",
         description="Re-trigger the intake and extraction pipeline for a meeting. Reversible at any time.",
         responses={200: {"type": "object"}},
