@@ -166,10 +166,10 @@ class OrderViewSet(BaseModelViewSet, ExportMixin):
     @decorators.action(detail=False, methods=["get"], url_path="summary")
     def summary(self, request):
         user = request.user
-        if user.role != UserRoleChoices.COMPANY_ADMIN and user.role != UserRoleChoices.COMPANY_MANAGER:
+        if request.query_params.get("company_admin"):
             user_id = request.query_params.get("company_admin")
             user = User.objects.get(user_id=user_id)
-            
+
         selected_clients = request.query_params.get("client")
         company = request.query_params.get("company") or user.company_id
         if selected_clients:
