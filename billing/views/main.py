@@ -1388,17 +1388,18 @@ class InvoiceViewSet(IdempotencyMixin, BaseModelViewSet, ExportMixin):
     def client_invoice_analytics(self, request, *args, **kwargs):
         user = request.user
 
-        if user.role not in [
-            UserRoleChoices.COMPANY_ADMIN,
-            UserRoleChoices.COMPANY_MANAGER,
-        ]:
-            raise PermissionDenied("Only company admins can access this endpoint")
+        # if user.role not in [
+        #     UserRoleChoices.COMPANY_ADMIN,
+        #     UserRoleChoices.COMPANY_MANAGER,
+        # ]:
+        #     raise PermissionDenied("Only company admins can access this endpoint")
 
         period = request.query_params.get("period", "year")
         client_id = request.query_params.get("client")
+        company_id = request.query_params.get("company") or user.company_id
 
         invoice_filters = {
-            "client__company_id": user.company_id,
+            "client__company_id": company_id,
             # "status": BillStatusChoices.PAID,
         }
 
