@@ -36,6 +36,7 @@ class OrderFilterSet(BaseModelFilterSet):
     is_confirmed = filters.BooleanFilter(method="filter_is_confirmed")
     status = filters.BaseCSVFilter(field_name="status", lookup_expr="in")
     client = filters.BaseCSVFilter(field_name="client", lookup_expr="in")
+    company = filters.NumberFilter(field_name="client__company_id")
 
     def filter_is_confirmed(self, queryset, name, value):
         if value:
@@ -50,7 +51,7 @@ class OrderFilterSet(BaseModelFilterSet):
 
     class Meta:
         model = Order
-        fields = ["client", "is_confirmed", "project", "status", "task"]
+        fields = ["client", "company", "is_confirmed", "project", "status", "task"]
 
 
 class OrderItemFilterSet(BaseModelFilterSet):
