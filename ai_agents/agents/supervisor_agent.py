@@ -60,7 +60,7 @@ AGENT_REGISTRY = {
     },
     "project_management": {
         "class": "ai_agents.agents.project_management_agent.ProjectManagementAgent",
-        "description": "Project queries, lookups, and statistics",
+        "description": "Project queries, lookups, statistics, swimlane workload optimization",
         "allowed_for_clients": False,
     },
     "task_management": {
@@ -340,14 +340,15 @@ Route to the correct specialist by responding with ONLY the route marker:
   MANDATORY TRIGGER: If the user's intent is to START something new, use this route.
   Examples: "create a project", "new project", "start a new order", "place an order", "set up a project for client X"
 
-- [ROUTE:project_management] -- project queries, lookups, statistics, status updates, LFB service catalog, and client product/inventory search.
+- [ROUTE:project_management] -- project queries, lookups, statistics, status updates, swimlane capacity optimization, LFB service catalog, and client product/inventory search.
   IMPORTANT: This route is ONLY for existing projects (not creation).
   If the user says "create a project" or "new project", NEVER route here. Route to project_creation instead.
   Examples: "show me project C001", "project stats", "list projects for client", "update project status",
     "show me my projects", "what am I working on", "show me lfb projects",
     "what services does LFB offer", "what types of merchandise does LFB make", "show me the catalog",
     "find products", "search inventory", "do you have hats", "what products do I have", "check my stock",
-    "what kind of work does LFB do", "show me project types"
+    "what kind of work does LFB do", "show me project types",
+    "keep everyone under 90%", "optimize the swimlane", "who is overloaded this week", "rebalance workload"
   
 - [ROUTE:task_management] -- task search, analytics, creation, updates, status changes, AND team-member @-mentions
   Examples: "search tasks", "show pending tasks", "task workload", "create a task", "update task status", "find tasks by assignee",

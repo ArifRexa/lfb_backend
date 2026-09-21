@@ -12,6 +12,7 @@ from .project import (
 )
 from .task import TaskViewSet, ArchivedTaskViewSet, ProductionTaskPipeline
 from .section import SectionViewSet
+from .workload import WorkloadViewSet
 
 __all__ = [
     # Catalog viewsets
@@ -30,4 +31,6 @@ __all__ = [
     "ArchivedTaskViewSet",
     # Section viewsets
     "SectionViewSet",
+    # Workload / Throttle
+    "WorkloadViewSet",
 ]

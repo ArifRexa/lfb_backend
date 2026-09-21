@@ -24,6 +24,11 @@ from .fireflies_markdown_ingest import (
     parse_markdown_transcript,
 )
 from .fireflies_extraction import FirefliesExtractionService
+from .fireflies_dedup import (
+    find_duplicate_meeting,
+    link_as_duplicate,
+    resolve_canonical_or_self,
+)
 from .intake_service import IntakeService
 from .toast_email_parser import ToastEmailParser, process_toast_email
 
@@ -50,6 +55,9 @@ __all__ = [
     "parse_markdown_transcript",
     "MarkdownIngestError",
     "FirefliesExtractionService",
+    "find_duplicate_meeting",
+    "link_as_duplicate",
+    "resolve_canonical_or_self",
     "IntakeService",
     # Toast
     "ToastEmailParser",

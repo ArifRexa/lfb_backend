@@ -16,6 +16,8 @@ from ai_agents.models import (
     BusinessSession,
     BusinessMessage,
     BusinessOperation,
+    EstimationBaseline,
+    EstimationSignal,
     WorkflowDraft,
     BravoAuditEvent,
     SystemPromptTemplate,
@@ -210,13 +212,20 @@ class WorkflowDraftAdmin(admin.ModelAdmin):
         "workflow_type",
         "current_step",
         "status",
+        "pm_approved_at",
+        "owner_committed_at",
         "expires_at",
         "updated_at",
     ]
     list_filter = ["status", "workflow_type", "created_at"]
     search_fields = ["session__session_id", "workflow_type"]
-    readonly_fields = ["created_at", "updated_at"]
-    raw_id_fields = ["session"]
+    readonly_fields = [
+        "created_at",
+        "updated_at",
+        "pm_approved_at",
+        "owner_committed_at",
+    ]
+    raw_id_fields = ["session", "pm_approved_by", "owner_committed_by"]
 
     def session_short(self, obj):
         return obj.session.session_id[:8] + "..."
@@ -286,6 +295,7 @@ class ActionItemBadgeAdmin(admin.ModelAdmin):
         "id",
         "title",
         "source",
+        "action_type",
         "action_status",
         "owner",
         "suggested_assignee",
@@ -296,7 +306,14 @@ class ActionItemBadgeAdmin(admin.ModelAdmin):
         "resolved_at",
         "created_at",
     ]
-    list_filter = ["source", "action_status", "priority", "resolved_at", "created_at"]
+    list_filter = [
+        "source",
+        "action_type",
+        "action_status",
+        "priority",
+        "resolved_at",
+        "created_at",
+    ]
     search_fields = ["title", "description", "suggested_assignee", "owner__name"]
     readonly_fields = ["created_at", "updated_at"]
     raw_id_fields = [
@@ -304,6 +321,40 @@ class ActionItemBadgeAdmin(admin.ModelAdmin):
         "created_task", "linked_task", "delegated_to",
         "escalated_to",
     ]
+
+
+@admin.register(EstimationBaseline)
+class EstimationBaselineAdmin(admin.ModelAdmin):
+    list_display = [
+        "id",
+        "task_type",
+        "complexity",
+        "average_hours",
+        "median_hours",
+        "p75_hours",
+        "sample_count",
+        "last_calibrated_at",
+    ]
+    list_filter = ["task_type", "complexity"]
+    readonly_fields = ["created_at", "updated_at"]
+    ordering = ["task_type", "complexity"]
+
+
+@admin.register(EstimationSignal)
+class EstimationSignalAdmin(admin.ModelAdmin):
+    list_display = [
+        "id",
+        "signal_type",
+        "task_type",
+        "complexity",
+        "user_id",
+        "client_id",
+        "multiplier",
+        "sample_count",
+        "last_computed_at",
+    ]
+    list_filter = ["signal_type", "task_type"]
+    ordering = ["signal_type", "task_type", "complexity"]
 
 
 @admin.register(SystemPromptTemplate)

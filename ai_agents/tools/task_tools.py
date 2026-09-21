@@ -496,6 +496,9 @@ class UpdateTaskStatusTool(BaseTool):
             old_status = task.status
             task.status = new_status
 
+            if new_status == TaskStatusChoices.BLOCKED and reason:
+                task._blocking_reason = reason
+
             # Add reason to description if provided
             if reason:
                 timestamp = timezone.now().strftime("%Y-%m-%d %H:%M:%S")

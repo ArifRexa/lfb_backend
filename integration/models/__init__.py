@@ -13,7 +13,7 @@ from .gmail import (
     SenderClientMapping,
     SenderProjectMapping,
 )
-from .fireflies import FirefliesMeeting
+from .fireflies import FirefliesMeeting, MeetingAttachment
 from .fireflies_config import FirefliesUserConfig, ParticipantAlias
 from .fireflies_context import (
     FirefliesContextInjection,
@@ -46,6 +46,7 @@ __all__ = [
     "SenderProjectMapping",
     # Fireflies
     "FirefliesMeeting",
+    "MeetingAttachment",
     "FirefliesUserConfig",
     "ParticipantAlias",
     "FirefliesContextInjection",

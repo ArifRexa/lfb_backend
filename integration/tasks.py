@@ -16,6 +16,21 @@ from ai_agents.observability.celery_trace import trace_celery_llm_task
 logger = logging.getLogger(__name__)
 
 
+def fireflies_action_item_rule_key(meeting_id: int, title: str) -> str:
+    """One open badge per meeting action item title (unique_open_badge_per_rule_object)."""
+    from django.utils.text import slugify
+
+    slug = slugify((title or "item")[:120]) or "item"
+    return f"fireflies_action_item:{meeting_id}:{slug}"
+
+
+def fireflies_clarification_rule_key(meeting_id: int, title: str) -> str:
+    from django.utils.text import slugify
+
+    slug = slugify((title or "clarification")[:120]) or "clarification"
+    return f"fireflies_clarification:{meeting_id}:{slug}"
+
+
 # ============================================================================
 # Slack Tasks
 # ============================================================================
@@ -1642,6 +1657,27 @@ def process_fireflies_webhook_task(
         recorded_by = meeting.recorded_by
         meeting.save()
 
+        #meeting dedup (±5 min + 2+ shared participants)
+        from integration.services.fireflies_dedup import (
+            find_duplicate_meeting,
+            link_as_duplicate,
+        )
+
+        canonical = find_duplicate_meeting(meeting)
+        if canonical:
+            link_as_duplicate(meeting, canonical)
+            logger.info(
+                "Meeting %s is a duplicate of canonical %s — skipping intake/extraction",
+                meeting.id,
+                canonical.id,
+            )
+            return {
+                "status": "skipped",
+                "reason": "duplicate_meeting",
+                "meeting_id": meeting.id,
+                "canonical_meeting_id": canonical.id,
+            }
+
         index_fireflies_participants_task.delay(meeting.id)
 
         logger.info(
@@ -1731,6 +1767,9 @@ def _create_intake_badges_for_meeting(meeting, recorded_by):
         "Created intake badge %s for user %s, meeting %s",
         badge.id, recorded_by.id, meeting.id,
     )
+    from integration.services.fireflies_opportunity_intake import enrich_intake_badge_for_prospect
+
+    enrich_intake_badge_for_prospect(meeting, badge)
     return badge
 
 
@@ -1764,8 +1803,20 @@ def extract_meeting_action_items_task(meeting_id: int):
 
     try:
         meeting = FirefliesMeeting.objects.select_related(
-            "project", "recorded_by"
+            "project", "recorded_by", "canonical_meeting"
         ).get(id=meeting_id)
+
+        if meeting.canonical_meeting_id:
+            logger.info(
+                "Meeting %s is a duplicate of %s, skipping extraction",
+                meeting_id,
+                meeting.canonical_meeting_id,
+            )
+            return {
+                "status": "skipped",
+                "reason": "duplicate_meeting",
+                "canonical_meeting_id": meeting.canonical_meeting_id,
+            }
 
         if meeting.status == "disregarded":
             logger.info(f"Meeting {meeting_id} is disregarded, skipping extraction")
@@ -1809,22 +1860,28 @@ def extract_meeting_action_items_task(meeting_id: int):
                 )
                 continue
 
+            title = item.get("title", "Untitled Action Item")
             badge = ActionItemBadge.objects.create(
                 badge_type="warning",
                 description=item.get("description", ""),
-                rule_key="fireflies_action_item",
+                rule_key=fireflies_action_item_rule_key(meeting.pk, title),
                 content_type=meeting_ct,
                 object_id=meeting.pk,
                 owner=owner,
                 source="fireflies",
                 source_meeting=meeting,
-                title=item.get("title", "Untitled Action Item"),
+                title=title,
                 suggested_assignee=assignee_name,
                 is_external=item.get("is_external", False),
                 priority=priority,
                 confidence=item.get("confidence", 0.8),
                 action_status="pending",
                 expires_at=expires_default,
+                action_type=item.get("action_type") or "",
+                extracted_estimated_hours=item.get("estimated_hours"),
+                extracted_task_type=item.get("task_type") or "",
+                extracted_deadline=item.get("deadline"),
+                needs_visual_context=item.get("needs_visual_context", False),
             )
             created_count += 1
             if item.get("is_external"):
@@ -1844,10 +1901,11 @@ def extract_meeting_action_items_task(meeting_id: int):
             options_text = item.get("description", "")
             clarification_count += 1
 
+            clar_title = item.get("title", "")[:120]
             badge = ActionItemBadge.objects.create(
                 badge_type="bravo",
                 description=options_text,
-                rule_key="fireflies_clarification",
+                rule_key=fireflies_clarification_rule_key(meeting.pk, clar_title),
                 content_type=meeting_ct,
                 object_id=meeting.pk,
                 owner=owner,

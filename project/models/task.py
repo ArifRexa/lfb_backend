@@ -18,10 +18,12 @@ from project.constants import (
     ProductionStageChoices,
     ProjectStatusChoices,
     TaskAssetEntryTypeChoices,
+    TaskComplexityChoices,
     TaskRecurrenceFrequencyChoices,
     TaskRecurrenceStatusChoices,
     TaskRecurrenceUnitChoices,
     TaskStatusChoices,
+    TaskTypeChoices,
 )
 from bs4 import BeautifulSoup, MarkupResemblesLocatorWarning
 import warnings
@@ -349,6 +351,38 @@ class Task(ModelMixin, Timer):
     #         and self.invoice_item_id is None
     #     )
 
+    # Throttle / workload fields
+    estimated_hours = models.DecimalField(
+        max_digits=8,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        help_text="Estimated hours. Auto-populated on creation; human-overridable.",
+    )
+    task_type = models.CharField(
+        max_length=32,
+        choices=TaskTypeChoices.choices,
+        null=True,
+        blank=True,
+        db_index=True,
+        help_text="Work category. Auto-inferred on creation via infer_task_type().",
+    )
+    complexity = models.CharField(
+        max_length=16,
+        choices=TaskComplexityChoices.choices,
+        null=True,
+        blank=True,
+        help_text="Simple / medium / complex. Auto-inferred via infer_complexity().",
+    )
+    block_frees_capacity = models.BooleanField(
+        default=False,
+        help_text=(
+            "True = this blocked task frees the assignee's capacity "
+            "Set by infer_block_frees_capacity(). "
+            "Blocked tasks with this flag are excluded from utilisation sums."
+        ),
+    )
+
     objects: TaskModelManager = TaskModelManager()
 
     class Meta:
@@ -495,6 +529,34 @@ class Task(ModelMixin, Timer):
                 self.production_stage_updated_at = timezone.now()
         elif not self.pk and self.production_stage:
             self.production_stage_updated_at = timezone.now()
+
+        # Throttle A2: auto-populate estimation fields on new tasks only.
+        # Null-only — never overwrite human- or caller-supplied values.
+        if self.pk is None:
+            from ai_agents.services.estimation import apply_estimation_fields
+
+            mutated = apply_estimation_fields(self)
+            update_fields = kwargs.get("update_fields")
+            if mutated and update_fields is not None:
+                kwargs["update_fields"] = list(set(update_fields) | set(mutated))
+
+        # Throttle A7: blocked capacity inference
+        from project.constants import TaskStatusChoices
+        from project.services.task_blocking import infer_block_frees_capacity
+
+        if self.status == TaskStatusChoices.BLOCKED and (
+            self.pk is not None
+            and self._old_status != TaskStatusChoices.BLOCKED
+        ):
+            reason = getattr(self, "_blocking_reason", "") or ""
+            self.block_frees_capacity = infer_block_frees_capacity(reason)
+        elif (
+            self.pk is not None
+            and self._old_status == TaskStatusChoices.BLOCKED
+            and self.status != TaskStatusChoices.BLOCKED
+        ):
+            self.block_frees_capacity = False
+
         return super().save(*args, **kwargs)
 
 

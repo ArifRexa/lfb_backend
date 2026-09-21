@@ -13,6 +13,7 @@ import uuid
 
 from django.utils import timezone
 
+from ai_agents.constants import ActionTypeChoices
 from ai_agents.services.fireflies_context_prompts import (
     get_extraction_prompt_for_object,
 )
@@ -24,22 +25,7 @@ from integration.services.fireflies_service import FirefliesService
 
 logger = logging.getLogger(__name__)
 
-ACTION_TYPES = frozenset(
-    {
-        "approval",
-        "rejection",
-        "status_change",
-        "task_creation",
-        "scope_change",
-        "revision_request",
-        "follow_up",
-        "information",
-        "budget_signal",
-        "timeline_signal",
-        "personnel_change",
-        "vendor_confirmation",
-    }
-)
+ACTION_TYPES = frozenset(ActionTypeChoices.values)
 
 JSON_OUTPUT_INSTRUCTION = """
 Return a JSON array of extracted items. Each item must have:
@@ -55,8 +41,13 @@ Return a JSON array of extracted items. Each item must have:
 - extraction_confidence: 0.0-1.0 confidence this is genuinely actionable
 - audio_quality_low: boolean, true if audio was unclear for this segment
 - client_name_hint: optional client/brand name if clearly implied (e.g. "Hattie B's", "MSB")
+- estimated_hours: number or null
+- task_type: one of production, design, photography, video_edit, warehouse, social_post, system or null
+- deadline: ISO date YYYY-MM-DD or null
+- needs_visual_context: boolean, true when referencing visuals not resolved from transcript
 
 Do NOT extract: small talk, unresolved questions, repeated duplicates.
+When the same topic is discussed more than once and the decision changes, only extract the FINAL decision.
 Return [] when nothing actionable. No markdown. JSON array only.
 """
 
@@ -361,6 +352,10 @@ class FirefliesContextExtractionService:
             "extraction_confidence": confidence,
             "audio_quality_low": bool(raw.get("audio_quality_low", False)),
             "client_name_hint": str(raw.get("client_name_hint") or "").strip(),
+            "estimated_hours": raw.get("estimated_hours"),
+            "task_type": str(raw.get("task_type") or "").strip(),
+            "deadline": raw.get("deadline"),
+            "needs_visual_context": bool(raw.get("needs_visual_context", False)),
         }
 
     @classmethod

@@ -25,7 +25,7 @@ from .gmail import (
     CreateSenderMappingSerializer,
     ServiceAccountStatusSerializer,
 )
-from .fireflies import FirefliesMeetingSerializer
+from .fireflies import FirefliesMeetingSerializer, MeetingAttachmentSerializer
 
 __all__ = [
     # Slack
@@ -54,4 +54,5 @@ __all__ = [
     "ServiceAccountStatusSerializer",
     # Fireflies
     "FirefliesMeetingSerializer",
+    "MeetingAttachmentSerializer",
 ]

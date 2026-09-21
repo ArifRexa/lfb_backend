@@ -27,6 +27,9 @@ from ai_agents.utils.messages import (
     MAX_HISTORY_WITH_TOOLS,
 )
 from ai_agents.context.focus import format_focus_for_prompt
+from ai_agents.tools.opportunity_conversation_tools import (
+    CreateOpportunityFromConversationTool,
+)
 from ai_agents.tools.opportunity_tools import (
     CreateOpportunityTool,
     SearchOpportunitiesTool,
@@ -48,6 +51,13 @@ logger = logging.getLogger(__name__)
 
 # Creating an opportunity completes the opportunity flow.
 _OPPORTUNITY_COMPLETION = [
+    CompletionSpec(
+        tool_name="create_opportunity_from_conversation",
+        done_reason="opportunity_created",
+        data_keys={
+            "opportunity_id": "opportunity_id", "opportunity_code": "code",
+        },
+    ),
     CompletionSpec(
         tool_name="create_opportunity",
         done_reason="opportunity_created",
@@ -88,6 +98,7 @@ class OpportunityAgent:
         ]
     def _get_tools(self) -> list[BaseTool]:
         return [
+            CreateOpportunityFromConversationTool(),
             CreateOpportunityTool(),
             SearchOpportunitiesTool(),
             GetOpportunityDetailsTool(),
@@ -135,10 +146,11 @@ Client helpers:
 - get_client_details: Full client details
 
 **Workflow for creating an opportunity:**
-1. If client not in focus context, use search_clients to find client_id
-2. Gather: title, type, scope, budget (optional), target date (optional), urgency, source
-3. Call create_opportunity with client_id + all gathered fields
-4. After creation, offer to qualify it or convert to proposal
+1. Prefer `create_opportunity_from_conversation` when the user describes a call or pastes notes — ask 2-3 follow-up questions first, then call with client_id + intake_answers.
+2. If client not in focus context, use search_clients to find client_id
+3. Gather: title, type, scope, budget (optional), target date (optional), urgency, source, vertical
+4. Call the appropriate create tool with client_id + all gathered fields
+5. After creation, offer to qualify it or convert to proposal
 
 **Qualification check:**
 - Run qualify_opportunity before converting — it shows what's still missing

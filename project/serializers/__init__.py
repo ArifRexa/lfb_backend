@@ -35,6 +35,10 @@ from .section import (
     SectionSerializer,
     SectionMiniSerializer,
 )
+from .task_plan_feedback import (
+    TaskPlanFeedbackBulkCreateSerializer,
+    TaskPlanFeedbackSerializer,
+)
 
 __all__ = [
     # Catalog serializers
@@ -79,4 +83,7 @@ __all__ = [
     "SectionSerializer",
     "SectionMiniSerializer",
     "ProjectAdditionalFeeSerializer",
+    # Plan feedback
+    "TaskPlanFeedbackSerializer",
+    "TaskPlanFeedbackBulkCreateSerializer",
 ]
