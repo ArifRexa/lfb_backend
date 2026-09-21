@@ -167,6 +167,7 @@ class OrderViewSet(BaseModelViewSet, ExportMixin):
     def summary(self, request):
         user = request.user
         selected_clients = request.query_params.get("client")
+        company = request.query_params.get("company") or user.company_id
         if selected_clients:
             client_filter = Q(client_id=selected_clients)
             task_filter = Q(project__client_id=selected_clients)
@@ -221,7 +222,7 @@ class OrderViewSet(BaseModelViewSet, ExportMixin):
             )
         )
         all_locations = User.objects.filter(
-            company_id=request.user.company_id, role=UserRoleChoices.CLIENT
+            company_id=company, role=UserRoleChoices.CLIENT
         ).values("id", "name")
 
         return Response(
