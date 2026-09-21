@@ -37,6 +37,7 @@ from django.db.models.functions import (
     TruncWeek,
 )
 from django.http import JsonResponse
+from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from django.utils.dateparse import parse_date
 from django.utils.timezone import now
@@ -166,9 +167,9 @@ class OrderViewSet(BaseModelViewSet, ExportMixin):
     @decorators.action(detail=False, methods=["get"], url_path="summary")
     def summary(self, request):
         user = request.user
-        if request.query_params.get("company_admin"):
-            user_id = request.query_params.get("company_admin")
-            user = User.objects.get(id=user_id)
+        company_admin_id = request.query_params.get("company_admin")
+        if company_admin_id:
+            user = get_object_or_404(User, id=company_admin_id)
 
         selected_clients = request.query_params.get("client")
         company = request.query_params.get("company") or user.company_id
@@ -181,8 +182,8 @@ class OrderViewSet(BaseModelViewSet, ExportMixin):
             task_filter = Q(project__client_id=user.id)
 
         else:
-            client_filter = Q(client__company_id=user.company_id)
-            task_filter = Q(project__client__company_id=user.company_id)
+            client_filter = Q(client__company_id=company)
+            task_filter = Q(project__client__company_id=company)
 
         # All metrics stay scoped to the current client or company clients.
         orders = Order.objects.filter(client_filter)
