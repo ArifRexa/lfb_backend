@@ -135,6 +135,42 @@ def set_task_description(badge, args):
     return {"action": "set_task_description", "task_id": task.pk}
 
 
+def confirm_task_estimate(badge, args):
+    """B22: assignee confirms the original estimate is still valid."""
+    return {"action": "confirm_task_estimate", "task_id": badge.parent_object.pk}
+
+
+def revise_task_estimated_hours(badge, args):
+    """B22: update Task.estimated_hours from badge resolution."""
+    from decimal import Decimal, InvalidOperation
+
+    task = badge.parent_object
+    raw = args.get("estimated_hours")
+    try:
+        hours = Decimal(str(raw))
+    except (InvalidOperation, TypeError) as exc:
+        raise ValueError("estimated_hours must be a number") from exc
+    if hours <= 0:
+        raise ValueError("estimated_hours must be greater than zero")
+    task.estimated_hours = hours
+    task.save(update_fields=["estimated_hours", "updated_at"])
+    return {
+        "action": "revise_task_estimated_hours",
+        "task_id": task.pk,
+        "estimated_hours": float(hours),
+    }
+
+
+def mark_task_blocked(badge, args):
+    """B22: mark the task blocked (capacity may still count unless block_frees_capacity)."""
+    from project.constants import TaskStatusChoices
+
+    task = badge.parent_object
+    task.status = TaskStatusChoices.BLOCKED
+    task.save(update_fields=["status", "updated_at"])
+    return {"action": "mark_task_blocked", "task_id": task.pk}
+
+
 # ---------------------------------------------------------------------------
 # Handlers — Project structural fixes
 # ---------------------------------------------------------------------------
@@ -712,6 +748,9 @@ HANDLERS = {
     "set_task_assignee": set_task_assignee,
     "set_task_due_date": set_task_due_date,
     "set_task_description": set_task_description,
+    "confirm_task_estimate": confirm_task_estimate,
+    "revise_task_estimated_hours": revise_task_estimated_hours,
+    "mark_task_blocked": mark_task_blocked,
     # Bill / Invoice
     "link_bill_to_co": link_bill_to_co,
     "set_billing_address": set_billing_address,
@@ -828,6 +867,7 @@ def apply_option(badge, option_key: str, args: Dict[str, Any]) -> Tuple[bool, Di
                 badge.resolve(
                     method="human",
                     note=f"option={option_key}; result={result}",
+                    manual_dismiss=bool(matched.get("manual_dismiss", False)),
                 )
         return True, result, ""
     except Exception as exc:

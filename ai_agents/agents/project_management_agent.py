@@ -97,6 +97,7 @@ from ai_agents.tools.catalog_tools import (
 from ai_agents.tools.client_inventory_tools import GetClientInventoryTool
 from ai_agents.tools.client_portal_tools import GetTaskProgressTool, GetRecentActivityTool
 from ai_agents.tools.client_write_tools import RequestRevisionTool
+from ai_agents.tools.workload_sensitivity_tools import AnalyzeWorkloadSensitivityTool
 
 logger = logging.getLogger(__name__)
 
@@ -200,6 +201,8 @@ class ProjectManagementAgent:
             RequestRevisionTool(),
             # Email intelligence (project-scoped search)
             SearchProjectEmailsTool(),
+            # Workload sensitivity (A14 — B20 read-only wrapper)
+            AnalyzeWorkloadSensitivityTool(),
         ] + get_handoff_tools_for_agent(self.agent_name)
 
     def _get_system_prompt(self, state: dict) -> str:
@@ -276,6 +279,11 @@ Time Tracking Reports:
 Billable Tasks Reports:
 - get_billable_tasks: Get billable tasks report. Use to answer questions about billable tasks, timer tracking, or invoicing status. Supports filtering by task_id, task_name, project_id, project_name, assignee_name, assigned_by_name, and date range.
 - get_task_billable_status: Get billable status and timer details for a specific task by ID. Use when user asks about a specific task's billable status, timer, or if it's been invoiced.
+
+**Team workload / capacity (A14):**
+- analyze_workload_sensitivity: Read-only analysis when the user asks how to keep everyone under X% utilization, optimize the swimlane, or reduce overload.
+  Returns ranked reassign-only recommendations from the shared B20 engine plus a `limitations` list.
+  Do NOT claim one-click apply or reschedule/split simulation works — if `limitations` mentions deferred capabilities, say so plainly.
 
 **Project Lookup Workflow (CRITICAL):**
 When a user asks about a project (by name, code, or mentions "show me project X"):

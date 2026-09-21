@@ -21,6 +21,8 @@ from project.views.task import (
     ProductionTaskPipeline,
     TimeTrackerViewSet,
 )
+from project.views.workload import WorkloadViewSet
+from project.views.opportunity_intake import OpportunityIntakeView
 
 
 app_name = "project"
@@ -56,5 +58,8 @@ router.register(
 router.register(
     "additional-fees", ProjectAdditionalFeeViewSet, basename="project-additional-fee"
 )
+router.register("workload", WorkloadViewSet, basename="workload")
 
-urlpatterns = router.urls
+urlpatterns = router.urls + [
+    path("opportunities/intake/", OpportunityIntakeView.as_view(), name="opportunity-intake"),
+]

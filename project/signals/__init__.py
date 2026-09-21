@@ -108,6 +108,7 @@ def add_task_status_tracking(sender, instance: Task, created, *args, **kwargs):
             new_assignee=instance.assignee,
             old_due_at=instance._old_due_at,
             new_due_at=instance.due_at,
+            comment=getattr(instance, "_blocking_reason", "") or "",
         )
         task_tracking.save()
 

@@ -4,21 +4,33 @@ Provides webhook endpoint for receiving meeting transcripts.
 """
 
 import logging
-from rest_framework import status, viewsets
-from rest_framework.decorators import action
-from rest_framework.response import Response
-from rest_framework.permissions import AllowAny
-from drf_spectacular.utils import extend_schema, extend_schema_view
-from django.views.decorators.csrf import csrf_exempt
-from django.utils.decorators import method_decorator
 
-from integration.models import FirefliesMeeting
+from django.shortcuts import get_object_or_404
+from django.utils.decorators import method_decorator
+from django.views.decorators.csrf import csrf_exempt
+from drf_spectacular.utils import extend_schema, extend_schema_view
+from rest_framework import mixins, status, viewsets
+from rest_framework.decorators import action
+from rest_framework.parsers import FormParser, MultiPartParser
+from rest_framework.permissions import AllowAny, IsAuthenticated
+from rest_framework.response import Response
+
+from integration.models import FirefliesMeeting, MeetingAttachment
+from integration.serializers.fireflies import MeetingAttachmentSerializer
 from integration.services import FirefliesService
 from integration.tasks import (
     process_fireflies_webhook_task,
 )
 
 logger = logging.getLogger(__name__)
+
+
+def resolve_fireflies_meeting(meeting_id: str) -> FirefliesMeeting:
+    """Lookup by DB id first, then by fireflies_id."""
+    try:
+        return FirefliesMeeting.objects.get(id=int(meeting_id))
+    except (FirefliesMeeting.DoesNotExist, ValueError, TypeError):
+        return get_object_or_404(FirefliesMeeting, fireflies_id=meeting_id)
 
 
 @method_decorator(csrf_exempt, name="dispatch")
@@ -303,3 +315,34 @@ class FirefliesViewSet(viewsets.GenericViewSet):
             "message": f"Meeting {meeting_id} queued for reprocessing",
             "meeting_id": meeting.id,
         })
+
+
+class MeetingAttachmentViewSet(
+    mixins.ListModelMixin,
+    mixins.CreateModelMixin,
+    mixins.DestroyModelMixin,
+    viewsets.GenericViewSet,
+):
+    """
+    Nested attachments for a Fireflies meeting.
+
+    GET/POST  .../fireflies/meetings/{meeting_id}/attachments/
+    DELETE    .../fireflies/meetings/{meeting_id}/attachments/{id}/
+    """
+
+    serializer_class = MeetingAttachmentSerializer
+    parser_classes = [MultiPartParser, FormParser]
+    permission_classes = [IsAuthenticated]
+
+    def get_meeting(self) -> FirefliesMeeting:
+        return resolve_fireflies_meeting(self.kwargs["meeting_id"])
+
+    def get_queryset(self):
+        meeting = self.get_meeting()
+        return MeetingAttachment.objects.filter(meeting_id=meeting.id).select_related(
+            "uploaded_by", "meeting"
+        )
+
+    def perform_create(self, serializer):
+        meeting = self.get_meeting()
+        serializer.save(meeting=meeting, uploaded_by=self.request.user)

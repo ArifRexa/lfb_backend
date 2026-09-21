@@ -164,6 +164,10 @@ def create_instance(recurrence, occurrence_at: datetime):
         due_at=occurrence_at,
         created_by=template.created_by,
         recurrence_source=recurrence,
+        # Throttle A3: inherit estimation fields from the template
+        estimated_hours=template.estimated_hours,
+        task_type=template.task_type,
+        complexity=template.complexity,
     )
     return instance
 

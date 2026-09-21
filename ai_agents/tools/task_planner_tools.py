@@ -129,6 +129,18 @@ class DraftTaskInput(BaseModel):
         description="Friendly role for auto-assignment: Designer, Project Manager, "
                     "Production Lead, Junior Designer, Photographer, etc.",
     )
+    estimated_hours: Optional[float] = Field(
+        default=None,
+        description="Estimated hours for this task (from planner / estimate_task_hours reasoning)",
+    )
+    task_type: Optional[str] = Field(
+        default=None,
+        description="Task type: production, design, photography, video_edit, warehouse, social_post, system",
+    )
+    complexity: Optional[str] = Field(
+        default=None,
+        description="Complexity: simple, medium, or complex",
+    )
     parent_draft_id: Optional[str] = Field(
         default=None,
         description="draft_id of the parent task (makes this a subtask)",
@@ -231,6 +243,18 @@ class CommitNextDraftTaskInput(BaseModel):
         default=None,
         description="Leave empty — the form is pre-filled from the draft.",
     )
+    estimated_hours: Optional[float] = Field(
+        default=None,
+        description="Leave empty — the form is pre-filled from the draft.",
+    )
+    task_type: Optional[str] = Field(
+        default=None,
+        description="Leave empty — the form is pre-filled from the draft.",
+    )
+    complexity: Optional[str] = Field(
+        default=None,
+        description="Leave empty — the form is pre-filled from the draft.",
+    )
 
 
 class CommitNextDraftTaskTool(BaseTool):
@@ -266,8 +290,14 @@ class CommitNextDraftTaskTool(BaseTool):
         priority: Optional[int] = None,
         due_at: Optional[str] = None,
         role: Optional[str] = None,
+        estimated_hours: Optional[float] = None,
+        task_type: Optional[str] = None,
+        complexity: Optional[str] = None,
     ) -> dict[str, Any]:
-        return self._sync(draft_id, draft_task_id, name, description, priority, due_at, role)
+        return self._sync(
+            draft_id, draft_task_id, name, description, priority, due_at, role,
+            estimated_hours, task_type, complexity,
+        )
 
     async def _arun(
         self,
@@ -278,9 +308,13 @@ class CommitNextDraftTaskTool(BaseTool):
         priority: Optional[int] = None,
         due_at: Optional[str] = None,
         role: Optional[str] = None,
+        estimated_hours: Optional[float] = None,
+        task_type: Optional[str] = None,
+        complexity: Optional[str] = None,
     ) -> dict[str, Any]:
         return await sync_to_async(self._sync)(
             draft_id, draft_task_id, name, description, priority, due_at, role,
+            estimated_hours, task_type, complexity,
         )
 
     def _sync(
@@ -292,6 +326,9 @@ class CommitNextDraftTaskTool(BaseTool):
         priority: Optional[int],
         due_at: Optional[str],
         role: Optional[str],
+        estimated_hours: Optional[float] = None,
+        task_type: Optional[str] = None,
+        complexity: Optional[str] = None,
     ) -> dict[str, Any]:
         # The approval form was server-pre-filled from the draft, so the
         # values arriving here are either (a) the draft's real values
@@ -304,6 +341,9 @@ class CommitNextDraftTaskTool(BaseTool):
             "priority": priority,
             "due_at": due_at,
             "role": role,
+            "estimated_hours": estimated_hours,
+            "task_type": task_type,
+            "complexity": complexity,
         }
         edited = {k: v for k, v in edited.items() if v is not None and v != ""}
         return planner_service.commit_draft_task(

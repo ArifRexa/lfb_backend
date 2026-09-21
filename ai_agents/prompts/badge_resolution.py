@@ -45,4 +45,11 @@ the dashboard agent), treat it as a focused fix-it task:
 
 If your domain truly cannot fix this badge, return [DONE:cannot_fix] with
 a short reason — the dashboard agent will fall back to `open_in_editor`.
+
+**Estimate verification (`task_estimate_verification` / A13):**
+Assignee-facing badge when logged time exceeds half the estimate with low progress.
+The assignee should use `apply_badge_option` with the badge's chips:
+confirm estimate, revise hours (with new estimated_hours), or mark blocked.
+Revise hours updates the task and swimlane utilization on save — do not duplicate
+estimate logic in free text.
 """

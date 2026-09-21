@@ -201,6 +201,27 @@ class User(ModelMixin, AbstractBaseUser, PermissionsMixin):
         default=ClientTypeChoices.ALL,
     )
 
+    # Throttle / workload capacity fields
+    weekly_capacity_hours = models.DecimalField(
+        max_digits=5,
+        decimal_places=1,
+        null=True,
+        blank=True,
+        default=32.0,
+        help_text="Productive hours per week (excludes meetings/admin). Default 32h.",
+    )
+    non_scout_weekly_hours = models.DecimalField(
+        max_digits=5,
+        decimal_places=1,
+        null=True,
+        blank=True,
+        default=0,
+        help_text=(
+            "Hours/week of work not tracked in Scout."
+            "Effective capacity = weekly_capacity_hours − non_scout_weekly_hours."
+        ),
+    )
+
     EMAIL_FIELD = "email"
     USERNAME_FIELD = "email"
     REQUIRED_FIELDS = ["username", "name"]

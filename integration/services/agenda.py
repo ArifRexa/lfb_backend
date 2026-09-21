@@ -186,6 +186,34 @@ class WeeklyAgendaService:
         }
 
     @classmethod
+    def _get_workload_summary(cls, user):
+        """
+        This week's estimated load vs capacity for agenda briefings.
+
+        Period is the current Mon–Sun week. Hours use the same rules as the
+        swimlane (active tasks, subtask rollup, block_frees_capacity).
+        """
+        from project.services.workload import summarize_user_workload
+
+        today = timezone.now().date()
+        week_start = today - timedelta(days=today.weekday())
+        week_end = week_start + timedelta(days=6)
+        summary = summarize_user_workload(user, week_start, week_end)
+        return {
+            "week_start": summary["period_start"],
+            "week_end": summary["period_end"],
+            "estimated_hours": summary["estimated_hours"],
+            "capacity_hours": summary["capacity_hours"],
+            "weekly_capacity_hours": summary["weekly_capacity_hours"],
+            "non_scout_hours": summary["non_scout_hours"],
+            "utilization_pct": summary["utilization_pct"],
+            "available_hours": summary["available_hours"],
+            "over_capacity_hours": summary["over_capacity_hours"],
+            "status": summary["status"],
+            "heaviest_day": summary["heaviest_day"],
+        }
+
+    @classmethod
     def build_full_agenda(cls, user):
         yesterday = timezone.now() - timedelta(days=1)
         return {
@@ -194,6 +222,7 @@ class WeeklyAgendaService:
             "emails": cls._get_email_status(user),
             "learning": cls._get_learning_stats(days_back=7),
             "projects": cls._get_project_health(user),
+            "workload": cls._get_workload_summary(user),
         }
 
     @classmethod
@@ -203,6 +232,7 @@ class WeeklyAgendaService:
             "action_items": cls._get_action_item_badges(user, since=yesterday),
             "tasks": cls._get_tasks_summary(user, week_range=False),
             "emails": cls._get_email_status(user),
+            "workload": cls._get_workload_summary(user),
         }
 
     @classmethod
@@ -287,6 +317,25 @@ class WeeklyAgendaService:
         unrouted = emails.get("unrouted_count", 0)
         if unrouted > 0:
             lines.append(f"\n\U0001f4e7 Emails: {unrouted} unrouted")
+
+        # Workload (Throttle B9)
+        workload = agenda["workload"]
+        est = workload["estimated_hours"]
+        cap = workload["capacity_hours"]
+        available = workload["available_hours"]
+        over = workload["over_capacity_hours"]
+        if over > 0:
+            room = f"{over:g}h over capacity"
+        else:
+            room = f"room for {available:g}h unplanned"
+        lines.append(
+            f"\n\u23f1\ufe0f Workload: {est:g}h estimated / {cap:g}h capacity — {room}"
+        )
+        heaviest = workload.get("heaviest_day")
+        if heaviest and scope == "full":
+            lines.append(
+                f"  Heaviest day: {heaviest['date']} ({heaviest['hours']:g}h)"
+            )
 
         # Full-only sections
         if scope == "full":

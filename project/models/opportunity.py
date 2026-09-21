@@ -78,6 +78,14 @@ class Opportunity(CodeModelMixin):
     )
 
     # Stakeholders
+    assigned_pm = models.ForeignKey(
+        "user.User",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="pm_opportunities",
+        help_text="PM assigned automatically when opportunity intake is completed",
+    )
     stakeholders = models.ManyToManyField(
         "user.User",
         blank=True,
@@ -122,6 +130,30 @@ class Opportunity(CodeModelMixin):
 
     notes = models.TextField(blank=True)
 
+    # Throttle Iteration 2 — pipeline / intake enrichment
+    estimated_project_hours = models.DecimalField(
+        max_digits=8,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        help_text="Rough total hours if this opportunity converts",
+    )
+    fireflies_meetings = models.ManyToManyField(
+        "integration.FirefliesMeeting",
+        blank=True,
+        related_name="opportunities",
+        help_text="Meetings linked as context for this opportunity",
+    )
+    context_document = models.TextField(
+        blank=True,
+        help_text="Raw markdown/Fireflies input Bravo digested",
+    )
+    intake_answers = models.JSONField(
+        default=dict,
+        blank=True,
+        help_text="Structured follow-up Q&A from conversational intake",
+    )
+
     class Meta:
         verbose_name = "Opportunity"
         verbose_name_plural = "Opportunities"
@@ -130,6 +162,15 @@ class Opportunity(CodeModelMixin):
             models.Index(fields=["client", "-created_at"]),
             models.Index(fields=["status", "-created_at"]),
         ]
+
+    def save(self, *args, **kwargs):
+        if self._state.adding:
+            from project.services.opportunity_routing import resolve_opportunity_pm
+
+            if self.opportunity_type == "merch":
+                self.opportunity_type = OpportunityTypeChoices.MERCHANDISE
+            self.assigned_pm = resolve_opportunity_pm(self.opportunity_type)
+        return super().save(*args, **kwargs)
 
     def __str__(self):
         return f"OPP-{self.code} — {self.title[:50]}"
