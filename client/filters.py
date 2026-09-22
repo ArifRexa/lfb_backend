@@ -106,10 +106,11 @@ class OrderItemFilterSet(BaseModelFilterSet):
 class ShipmentFilterSet(BaseModelFilterSet):
     has_task = filters.BooleanFilter(field_name="task", exclude=True)
     client = filters.BaseCSVFilter(field_name="client", lookup_expr="in")
+    company = filters.NumberFilter(field_name="client__company_id")
 
     class Meta:
         model = Shipment
-        fields = ["tracking_number", "order", "client", "task"]
+        fields = ["tracking_number", "order", "client", "company", "task"]
 
 
 class RestockSuggestionFilterSet(BaseModelFilterSet):
