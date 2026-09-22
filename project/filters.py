@@ -428,10 +428,11 @@ class TaskAssetFilterSet(BaseModelFilterSet):
 
 class ProjectProposalFilterSet(BaseModelFilterSet):
     is_action_required = filters.BooleanFilter(method="filter_is_action_required")
+    company = filters.NumberFilter(field_name="project__client__company_id")
 
     class Meta:
         model = ProjectProposal
-        fields = ["project"]
+        fields = ["project", "company"]
 
     def filter_is_action_required(self, queryset, name, value):
         """
