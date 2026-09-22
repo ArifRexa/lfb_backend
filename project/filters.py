@@ -43,6 +43,7 @@ class ProjectFilterSet(BaseModelFilterSet):
         method="filter_by_status", choices=ProjectStatusChoices.choices
     )
     client = filters.BaseCSVFilter(field_name="client", lookup_expr="in")
+    company = filters.NumberFilter(field_name="client__company_id")
 
     def filter_proposal_status(self, queryset, name, value):
         return queryset.filter(proposal__status=value)
@@ -123,6 +124,7 @@ class ProjectFilterSet(BaseModelFilterSet):
         fields = [
             "status",
             "client",
+            "company",
             "exclude_pending",
             # "approaching_billing",
         ]
