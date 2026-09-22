@@ -13,7 +13,7 @@ from client.models import (
     RestockSuggestionItem,
     Shipment,
 )
-from project.models import Project
+from project.models import Project, Task
 from user.constants import UserRoleChoices
 from user.models import ClientUser
 
@@ -30,6 +30,22 @@ class CompanyFilterSet(BaseModelFilterSet):
     class Meta:
         model = Company
         fields = ["email", "website"]
+
+
+class ActionRequiredTaskFilterSet(BaseModelFilterSet):
+    company = filters.ModelChoiceFilter(
+        queryset=Company.objects.all(), method="filter_company"
+    )
+
+    def filter_company(self, queryset, name, value):
+        return queryset.filter(
+            Q(project__client__company=value)
+            | Q(parent__project__client__company=value)
+        )
+
+    class Meta:
+        model = Task
+        fields = ["company"]
 
 
 class OrderFilterSet(BaseModelFilterSet):

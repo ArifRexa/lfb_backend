@@ -57,6 +57,7 @@ from billing.constants import BillStatusChoices
 from billing.models import Bill
 from client.constants import OrderStatusChoices
 from client.filters import (
+    ActionRequiredTaskFilterSet,
     BrandKitFilterSet,
     ClientProjectTimeTrackingReportFilterSet,
     OrderFilterSet,
@@ -544,6 +545,7 @@ class OrderItemViewSet(BaseModelViewSet):
 
 class ActionRequiredTaskViewSet(BaseModelViewSet):
     http_method_names = ["get"]
+    filterset_class = ActionRequiredTaskFilterSet
     queryset = Task.objects.annotate(
         count_subtasks=Count("subtasks"),
         count_completed_subtasks=Count(
