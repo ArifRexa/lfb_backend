@@ -26,6 +26,7 @@ from langchain_core.messages import (
 
 from ai_agents.schemas.comprehensive_extraction import ComprehensiveProjectExtraction
 from ai_agents.observability.invoke import invoke_with_trace
+from project.pdf_branding import LFB_COMPANY_ADDRESS
 
 
 class ProjectCreationService:
@@ -136,8 +137,8 @@ EXTRACT ALL OF THE FOLLOWING (if mentioned):
 - delivery_method_mentioned: EXACT name from the tool result
 - delivery_method_id: ID from get_delivery_methods tool result
 - delivery_date_mentioned: CONVERT to absolute date
-- needs_shipping_address: true if physical shipping is needed
-- shipping_name, shipping_address, shipping_city, shipping_state, shipping_zip
+- needs_shipping_address: true ONLY if the client chose a delivery method where requires_address is true (from get_delivery_methods). false for pickup (e.g. "I will pickup") and digital delivery — never true just because the project is merchandise
+- shipping_name, shipping_address, shipping_city, shipping_state, shipping_zip (only when needs_shipping_address is true)
 
 **Design Details:**
 - style_preferences, target_audience, file_formats_needed
@@ -155,7 +156,7 @@ For client information, only extract if the user explicitly provided it."""
 
         llm_with_structure = self.llm.with_structured_output(ComprehensiveProjectExtraction)
 
-        return invoke_with_trace(
+        extracted = invoke_with_trace(
             llm_with_structure,
             [
             SystemMessage(
@@ -169,6 +170,40 @@ For client information, only extract if the user explicitly provided it."""
             phase="llm",
             fast=False,
         )
+        return self._normalize_delivery_fields(extracted)
+
+    def _normalize_delivery_fields(
+        self, extracted: ComprehensiveProjectExtraction
+    ) -> ComprehensiveProjectExtraction:
+        """Align shipping flags with catalog DeliveryMethod.requires_address."""
+        delivery_method = self._resolve_delivery_method(
+            extracted.delivery_method_mentioned, extracted.delivery_method_id
+        )
+        if delivery_method is None:
+            return extracted
+
+        updates: dict[str, Any] = {}
+        if not delivery_method.requires_address:
+            updates["needs_shipping_address"] = False
+            updates["shipping_name"] = None
+            updates["shipping_address"] = None
+            updates["shipping_city"] = None
+            updates["shipping_state"] = None
+            updates["shipping_zip"] = None
+        if not extracted.delivery_method_mentioned:
+            updates["delivery_method_mentioned"] = delivery_method.name
+        if not extracted.delivery_method_id:
+            updates["delivery_method_id"] = delivery_method.id
+
+        if updates:
+            return extracted.model_copy(update=updates)
+        return extracted
+
+    def _delivery_is_pickup(self, extracted: ComprehensiveProjectExtraction) -> bool:
+        delivery_method = self._resolve_delivery_method(
+            extracted.delivery_method_mentioned, extracted.delivery_method_id
+        )
+        return delivery_method is not None and not delivery_method.requires_address
 
     # -------------------------------------------------------------------------
     # HTML Brief Generation
@@ -299,6 +334,8 @@ Generate the complete HTML brief now:"""
                 f"State: {extracted.shipping_state or 'Not specified'}",
                 f"ZIP: {extracted.shipping_zip or 'Not specified'}",
             ])
+        elif self._delivery_is_pickup(extracted):
+            parts.append(f"Pickup location: {LFB_COMPANY_ADDRESS}")
 
         return f"\n=== DELIVERY INFORMATION ===\n" + "\n".join(parts) + "\n"
 
@@ -817,6 +854,10 @@ Generate the complete HTML brief now:"""
                     f"<li><strong>Ship To:</strong> {extracted.shipping_name or 'N/A'}, "
                     f"{extracted.shipping_address or ''}, {extracted.shipping_city or ''}, "
                     f"{extracted.shipping_state or ''} {extracted.shipping_zip or ''}</li>"
+                )
+            elif self._delivery_is_pickup(extracted):
+                delivery_html += (
+                    f"<li><strong>Pickup location:</strong> {LFB_COMPANY_ADDRESS}</li>"
                 )
             delivery_html += "</ul>"
 
