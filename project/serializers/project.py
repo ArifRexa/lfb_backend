@@ -199,6 +199,11 @@ class ProjectSerializer(BaseModelSerializer):
         ]
 
     def validate_client(self, value):
+        """
+        only for create operations
+            if the requesting user is a client, set the client to the requesting user
+            if the requesting user is a company admin or manager, and the client is not set, raise a validation error
+        """
         if self.instance is not None:
             return value
         user = getattr(self.context.get("request"), "user", None)

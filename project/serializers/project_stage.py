@@ -5,9 +5,17 @@ from app.utils.serializers import BaseModelSerializer
 from project.models import ProjectStage, ProjectStageTemplate
 
 
+class ProjectStageListSerializer(serializers.ListSerializer):
+    @transaction.atomic
+    def create(self, validated_data):
+        stages = [ProjectStage(**item) for item in validated_data]
+        return ProjectStage.objects.bulk_create(stages)
+
+
 class ProjectStageSerializer(BaseModelSerializer):
     class Meta:
         model = ProjectStage
+        list_serializer_class = ProjectStageListSerializer
         fields = [
             "id",
             "name",
@@ -69,8 +77,9 @@ class ProjectStageTemplateSerializer(BaseModelSerializer):
         stages_data = validated_data.pop("stages", [])
         template = ProjectStageTemplate.objects.create(**validated_data)
         if stages_data:
-            stages = [ProjectStage.objects.create(**stage) for stage in stages_data]
-            template.stages.set(stages)
+            stages = [ProjectStage(**stage) for stage in stages_data]
+            project_stages = ProjectStage.objects.bulk_create(stages)
+            template.stages.set(project_stages)
         return template
 
     @transaction.atomic

@@ -10,14 +10,14 @@ from .project import (
     MerchandiseOrder,
     MerchandiseOrderManager,
     Project,
+    ProjectAdditionalFee,
     ProjectAsset,
     ProjectMerchItem,
     ProjectModelManager,
     ProjectProposal,
-    ProjectStage,
-    ProjectStageTemplate,
     ProjectStatusTracking,
 )
+from .project_stage import ProjectStage, ProjectStageTemplate
 from .proposal_version import ProposalVersion
 from .task import (
     SubTask,
@@ -54,6 +54,7 @@ __all__ = [
     "ProjectStage",
     "ProjectStageTemplate",
     "ProjectStatusTracking",
+    "ProjectAdditionalFee",
     # Proposal versioning
     "ProposalVersion",
     # Plan feedback

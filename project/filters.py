@@ -20,9 +20,16 @@ from project.constants import (
     ProjectStatusChoices,
     TaskStatusChoices,
 )
-from project.models import Project, ProjectProposal, Task, TaskAsset
+from project.models import (
+    Project,
+    ProjectAdditionalFee,
+    ProjectProposal,
+    ProjectStage,
+    ProjectStageTemplate,
+    Task,
+    TaskAsset,
+)
 from project.models.catalog import DecorationMethod, MerchItem, WorkType
-from project.models.project import ProjectAdditionalFee, ProjectStage, ProjectStageTemplate
 from project.models.task import Section, TimeTracker
 from project.task_vertical import VERTICAL_FILTER_CHOICES
 from user.models import User, UserRoleChoices
