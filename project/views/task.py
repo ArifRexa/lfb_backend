@@ -760,7 +760,9 @@ class TaskViewSet(BaseModelViewSet, TaskReportMixin):
             zero,
         )
         all_total = Coalesce(
-            Subquery(_related_tracker_duration_subquery(), output_field=DurationField()),
+            Subquery(
+                _related_tracker_duration_subquery(), output_field=DurationField()
+            ),
             zero,
         )
         user_total = Coalesce(

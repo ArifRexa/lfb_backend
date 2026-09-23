@@ -10,6 +10,7 @@ from .project import (
     ProjectViewSet,
     ArchivedProjectViewSet,
 )
+from .project_stage import ProjectStageTemplateViewSet, ProjectStageViewSet
 from .task import TaskViewSet, ArchivedTaskViewSet, ProductionTaskPipeline
 from .section import SectionViewSet
 from .workload import WorkloadViewSet
@@ -26,6 +27,8 @@ __all__ = [
     "ProjectViewSet",
     "ArchivedProjectViewSet",
     "ProductionTaskPipeline",
+    "ProjectStageViewSet",
+    "ProjectStageTemplateViewSet",
     # Task viewsets
     "TaskViewSet",
     "ArchivedTaskViewSet",

@@ -22,7 +22,7 @@ from project.constants import (
 )
 from project.models import Project, ProjectProposal, Task, TaskAsset
 from project.models.catalog import DecorationMethod, MerchItem, WorkType
-from project.models.project import ProjectAdditionalFee
+from project.models.project import ProjectAdditionalFee, ProjectStage, ProjectStageTemplate
 from project.models.task import Section, TimeTracker
 from project.task_vertical import VERTICAL_FILTER_CHOICES
 from user.models import User, UserRoleChoices
@@ -486,6 +486,18 @@ class AdditionalFeeFilterSet(BaseModelFilterSet):
     class Meta:
         model = ProjectAdditionalFee
         fields = ["project"]
+
+
+class ProjectStageFilterSet(BaseModelFilterSet):
+    class Meta:
+        model = ProjectStage
+        fields = ["project", "is_shown"]
+
+
+class ProjectStageTemplateFilterSet(BaseModelFilterSet):
+    class Meta:
+        model = ProjectStageTemplate
+        fields = ["work_type"]
 
 
 class TimeTrackerFilterSet(BaseModelFilterSet):

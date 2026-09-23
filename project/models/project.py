@@ -1,30 +1,27 @@
-from django.core.validators import MaxValueValidator, MinValueValidator
-from django.db.models import F
-from client.constants import ClientBillingTypeChoices, ClientRevenueTypeChoices
-from project.constants import ShippingMethodChoices
+import re
 from decimal import Decimal
 from typing import Any
 
 from django.contrib.contenttypes.fields import GenericRelation
+from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models, transaction
-
+from django.db.models import F
 from django.utils import timezone
 
-
 from app.utils.mixins.models import ModelManager, ModelMixin, NameModelMixin
-from library.models import Asset
+from client.constants import ClientBillingTypeChoices, ClientRevenueTypeChoices
 from library.constants import FileTypeChoices
-
-from project.models import DecorationMethod, MerchItem, WorkType, DeliveryMethod
-from project.constants import ProjectStatusChoices, TaskStatusChoices
-from user.constants import UserRoleChoices
+from library.models import Asset
 from project.constants import (
+    OpportunityTypeChoices,
     ProjectComplexityChoices,
     ProjectProposalStatusChoices,
-    OpportunityTypeChoices,
+    ProjectStatusChoices,
+    ShippingMethodChoices,
+    TaskStatusChoices,
 )
-import re
-
+from project.models import DecorationMethod, DeliveryMethod, MerchItem, WorkType
+from user.constants import UserRoleChoices
 
 USER_MODEL = "user.User"
 
@@ -202,7 +199,9 @@ class Project(ModelMixin):
     hourly_rate = models.DecimalField(
         max_digits=16, decimal_places=3, default=Decimal(0)
     )
-    order = models.PositiveIntegerField(default=0, help_text="Order of the project in the list")
+    order = models.PositiveIntegerField(
+        default=0, help_text="Order of the project in the list"
+    )
     objects: ProjectModelManager = ProjectModelManager()
 
     def generate_code(self):
@@ -506,3 +505,65 @@ class ProjectAdditionalFee(NameModelMixin):
         db_persist=True,
         output_field=models.DecimalField(max_digits=16, decimal_places=3),
     )
+
+
+class ProjectStage(NameModelMixin):
+    """
+    Ordered client-facing progress step (Scout tracker).
+
+    Dual-purpose: belongs to either a template (blueprint) or a project (live copy).
+    Exactly one of `template` / `project` must be set.
+
+    System stages map to ProjectSystemStageChoices; custom ("Added") stages are
+    moved by LFB by hand (manual_status / remind_days) and only live on projects.
+    """
+
+    project = models.ForeignKey(
+        Project,
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="stages",
+        help_text="Set when this row is a live stage on a project.",
+    )
+
+    is_shown = models.BooleanField(
+        default=True,
+        help_text="If False, hidden from the client view (staff still see it).",
+    )
+    ordering = models.PositiveIntegerField(
+        default=0,
+        help_text="Sequence in the progress bar / stage list.",
+    )
+    remind_days = models.PositiveSmallIntegerField(
+        default=0,
+        help_text="Custom stages only: remind owner after N days with no move (0 = don't remind).",
+    )
+    estimated_at = models.DateField(
+        null=True,
+        blank=True,
+        help_text="Estimated date for this step (Scout dates[key] / Est. …).",
+    )
+    reached_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="When the project entered this stage (project stages only).",
+    )
+
+
+class ProjectStageTemplate(NameModelMixin):
+    """
+    Reusable stage recipe, e.g. "Merch: flags and signage".
+    Stage steps live on reverse `stages` via ProjectStage.template.
+    """
+
+    description = models.TextField(blank=True, default="")
+    work_type = models.ForeignKey(
+        WorkType,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="stage_templates",
+        help_text="Optional hint for which work type this template fits.",
+    )
+    stages = models.ManyToManyField(ProjectStage, related_name="templates", blank=True)

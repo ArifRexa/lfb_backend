@@ -13,6 +13,10 @@ from .project import (
     ProjectAdditionalFeeSerializer,
     ProjectOrderRowSerializer,
 )
+from .project_stage import (
+    ProjectStageSerializer,
+    ProjectStageTemplateSerializer,
+)
 from .task import (
     AcceptAISuggestionSerializer,
     ClientWiseTaskSerializer,
@@ -62,6 +66,9 @@ __all__ = [
     "ProjectStatusUpdateSerializer",
     "ProjectTaskImportSerializer",
     "ProjectOrderRowSerializer",
+    # Project stages
+    "ProjectStageSerializer",
+    "ProjectStageTemplateSerializer",
     # Task serializers
     "AcceptAISuggestionSerializer",
     "ClientWiseTaskSerializer",

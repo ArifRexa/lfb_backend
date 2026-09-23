@@ -8,6 +8,8 @@ from project.views import (
     MerchItemViewSet,
     MerchandiseOrderViewSet,
     ProjectProposalViewSet,
+    ProjectStageTemplateViewSet,
+    ProjectStageViewSet,
     ProjectViewSet,
     TaskViewSet,
     ArchivedTaskViewSet,
@@ -57,6 +59,12 @@ router.register(
 )
 router.register(
     "additional-fees", ProjectAdditionalFeeViewSet, basename="project-additional-fee"
+)
+router.register("project-stages", ProjectStageViewSet, basename="project-stage")
+router.register(
+    "project-stage-templates",
+    ProjectStageTemplateViewSet,
+    basename="project-stage-template",
 )
 router.register("workload", WorkloadViewSet, basename="workload")
 
