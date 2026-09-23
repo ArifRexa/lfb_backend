@@ -33,6 +33,7 @@ from quoting.models import (
 from quoting.serializers import (
     ProposalFromFirefliesSerializer,
     ProposalFromMarkdownSerializer,
+    ProposalFromTranscriptURLSerializer,
     ProposalInterviewDetailSerializer,
     ProposalInterviewExtractFromFirefliesSerializer,
     ProposalInterviewSubmitSerializer,
@@ -46,6 +47,7 @@ from quoting.serializers import (
 )
 from quoting.services.fireflies_interview_extract import (
     extract_interview_answers_from_meetings,
+    extract_interview_answers_from_transcript_url,
 )
 from quoting.services.proposal_interview import (
     resolve_client_for_interview,
@@ -749,3 +751,30 @@ class ProposalFromMarkdownView(APIView):
         if not result.get("success"):
             return Response(result, status=status.HTTP_400_BAD_REQUEST)
         return Response(result, status=status.HTTP_200_OK)
+
+
+class ProposalFromTranscriptURLView(APIView):
+    """POST /api/v1/quoting/proposals/from-transcript-url/ — extract interview answers (no Proposal)."""
+
+    @extend_schema(
+        summary="Extract proposal interview answers from a Fireflies transcript URL",
+        description=(
+            "Accepts a Fireflies view/share URL, resolves the meeting (local DB or live "
+            "Fireflies API fetch + upsert), and returns partial ProposalInterview answers "
+            "for the frontend interview form. User completes remaining fields and submits "
+            "via proposal-interviews/submit/. Does NOT create quoting.Proposal or "
+            "ProposalInterview."
+        ),
+        request=ProposalFromTranscriptURLSerializer,
+        responses={200: dict, 400: dict},
+    )
+    def post(self, request):
+        serializer = ProposalFromTranscriptURLSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        result = extract_interview_answers_from_transcript_url(
+            serializer.validated_data["url"]
+        )
+        if not result.get("success"):
+            return Response(result, status=status.HTTP_400_BAD_REQUEST)
+        return Response(result, status=status.HTTP_200_OK)
+
