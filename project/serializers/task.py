@@ -47,6 +47,7 @@ class TaskRevisionSerializer(BaseModelSerializer):
             "project",
         ]
         read_only_fields = [
+            "draft_at",
             "awaiting_approval_at",
             "pending_at",
             "in_progress_at",
@@ -206,6 +207,7 @@ class TaskSerializer(BaseModelSerializer):
         model = Task
         fields = "__all__"
         read_only_fields = [
+            "draft_at",
             "awaiting_approval_at",
             "pending_at",
             "in_progress_at",
