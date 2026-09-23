@@ -198,6 +198,32 @@ class ProjectSerializer(BaseModelSerializer):
             "revenue_type",
         ]
 
+    def validate_client(self, value):
+        if self.instance is not None:
+            return value
+        user = getattr(self.context.get("request"), "user", None)
+        role = getattr(user, "role", None)
+        if role == UserRoleChoices.CLIENT:
+            return user
+        if (
+            role in (UserRoleChoices.COMPANY_ADMIN, UserRoleChoices.COMPANY_MANAGER)
+            and value is None
+        ):
+            raise serializers.ValidationError("This field is required.")
+        return value
+
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        if self.instance is not None or "client" in attrs:
+            return attrs
+        user = getattr(self.context.get("request"), "user", None)
+        role = getattr(user, "role", None)
+        if role == UserRoleChoices.CLIENT:
+            attrs["client"] = user
+        elif role in (UserRoleChoices.COMPANY_ADMIN, UserRoleChoices.COMPANY_MANAGER):
+            raise serializers.ValidationError({"client": "This field is required."})
+        return attrs
+
     def create(self, validated_data):
         merch_items_data = validated_data.pop("merch_items", [])
         project = super().create(validated_data)
@@ -537,7 +563,9 @@ class UploadAsanaProjectSerializer(serializers.Serializer):
 
 
 class ProjectAdditionalFeeSerializer(BaseModelSerializer):
-    amount = serializers.DecimalField(max_digits=10, decimal_places=3, normalize_output=True)
+    amount = serializers.DecimalField(
+        max_digits=10, decimal_places=3, normalize_output=True
+    )
 
     class Meta:
         model = ProjectAdditionalFee
