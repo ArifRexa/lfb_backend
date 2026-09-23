@@ -1,4 +1,4 @@
-from django.db import models
+from django.db import models, transaction
 
 from app.utils.mixins.models import ModelManager, NameModelMixin
 from project.models import Project, WorkType
@@ -14,20 +14,56 @@ class ProjectStageManager(ModelManager):
         update_fields=None,
         unique_fields=None,
     ) -> list["ProjectStage"]:
-        to_set_project_stages: list[Project] = []
+        grouped: dict[int, list[ProjectStage]] = {}
         for obj in objs:
-            if obj.project and obj.is_active_stage:
-                obj.project.current_stage = obj
-                to_set_project_stages.append(obj.project)
-        created = super().bulk_create(
-            objs,
-            batch_size,
-            ignore_conflicts,
-            update_conflicts,
-            update_fields,
-            unique_fields,
+            if not getattr(obj, "project_id", None):
+                obj.is_active_stage = False
+                continue
+            grouped.setdefault(obj.project_id, []).append(obj)
+
+        existing_current = set(
+            self.filter(
+                project_id__in=grouped.keys(),
+                is_active_stage=True,
+            ).values_list("project_id", flat=True)
         )
-        Project.objects.bulk_update(to_set_project_stages, ["current_stage"])
+        projects_to_clear: list[int] = []
+        for project_id, group in grouped.items():
+            flagged = [obj for obj in group if obj.is_active_stage]
+            if project_id in existing_current and not flagged:
+                for obj in group:
+                    obj.is_active_stage = False
+                continue
+            chosen = min(
+                flagged or group,
+                key=lambda obj: (obj.ordering or 0,),
+            )
+            for obj in group:
+                obj.is_active_stage = obj is chosen
+            if project_id in existing_current:
+                projects_to_clear.append(project_id)
+
+        with transaction.atomic():
+            if projects_to_clear:
+                self.filter(
+                    project_id__in=projects_to_clear,
+                    is_active_stage=True,
+                ).update(is_active_stage=False)
+            created = super().bulk_create(
+                objs,
+                batch_size,
+                ignore_conflicts,
+                update_conflicts,
+                update_fields,
+                unique_fields,
+            )
+            current_projects: list[Project] = []
+            for obj in created:
+                if obj.project_id and obj.is_active_stage:
+                    obj.project.current_stage = obj
+                    current_projects.append(obj.project)
+            if current_projects:
+                Project.objects.bulk_update(current_projects, ["current_stage"])
         return created
 
 
@@ -80,10 +116,23 @@ class ProjectStage(NameModelMixin):
     )
 
     def save(self, *args, **kwargs):
-        if self.project and self.is_active_stage:
-            self.project.current_stage = self
-            self.project.save()
-        return super().save(*args, **kwargs)
+        with transaction.atomic():
+            if self.project_id and not self.pk:
+                has_current = ProjectStage.objects.filter(
+                    project_id=self.project_id,
+                    is_active_stage=True,
+                ).exists()
+                if not has_current:
+                    self.is_active_stage = True
+            if self.project_id and self.is_active_stage:
+                ProjectStage.objects.filter(
+                    project_id=self.project_id,
+                    is_active_stage=True,
+                ).exclude(pk=self.pk).update(is_active_stage=False)
+            saved = super().save(*args, **kwargs)
+            if self.project_id and self.is_active_stage:
+                Project.objects.filter(pk=self.project_id).update(current_stage=self)
+            return saved
 
     class Meta:
         constraints = [

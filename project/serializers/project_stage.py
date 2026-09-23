@@ -16,19 +16,7 @@ class ProjectStageSerializer(BaseModelSerializer):
     class Meta:
         model = ProjectStage
         list_serializer_class = ProjectStageListSerializer
-        fields = [
-            "id",
-            "name",
-            "project",
-            "is_shown",
-            "ordering",
-            "remind_days",
-            "estimated_at",
-            "reached_at",
-            "created_at",
-            "updated_at",
-            "is_active",
-        ]
+        fields = "__all__"
         read_only_fields = ["id", "created_at", "updated_at"]
 
 

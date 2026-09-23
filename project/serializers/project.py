@@ -176,11 +176,16 @@ class ProjectSerializer(BaseModelSerializer):
     merch_items = ProjectMerchItemSerializer(many=True, required=False)
     display_image = serializers.URLField(read_only=True)
 
-    representor_serializers = {
-        "client": MiniUserSerializer,
-        "delivery_method": DeliveryMethodSerializer,
-        "work_type": WorkTypeSerializer,
-    }
+    @property
+    def representor_serializers(self):
+        from project.serializers.project_stage import ProjectStageSerializer
+
+        return {
+            "current_stage": ProjectStageSerializer,
+            "client": MiniUserSerializer,
+            "delivery_method": DeliveryMethodSerializer,
+            "work_type": WorkTypeSerializer,
+        }
 
     class Meta:
         model = Project
