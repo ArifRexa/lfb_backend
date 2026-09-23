@@ -42,6 +42,7 @@ class RestockSuggestionItemSerializer(BaseModelSerializer):
             "is_active",
             "reject_reason",
             "product",
+            "rejected_at",
         ]
         extra_kwargs = {
             "restock_suggestion": {"read_only": True},
@@ -87,6 +88,7 @@ class RestockSuggestionListItemSerializer(BaseModelSerializer):
             "is_active",
             "reject_reason",
             "image",
+            "rejected_at",
         ]
         read_only_fields = fields
 

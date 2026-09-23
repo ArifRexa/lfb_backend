@@ -23,7 +23,7 @@ from collections.abc import Iterable, Sequence
 from typing import Any
 
 from django.db import transaction
-from django.db.models import Case, IntegerField, OuterRef, Subquery, Sum, Value, When
+from django.db.models import Case, F, IntegerField, OuterRef, Subquery, Sum, Value, When
 from django.db.models.functions import Coalesce
 from django.utils import timezone
 
@@ -246,6 +246,30 @@ def recompute_location_counters(
             )
 
     recompute_product_reserved(extra_product_ids)
+
+
+@transaction.atomic
+def set_on_hand_to_zero(product_ids: Iterable[int]) -> None:
+    """Zero on-hand at every location of ``product_ids``.
+
+    Reservation rows are left alone, so ``quantity_available`` goes negative
+    while holds remain. No-op when nothing is on hand.
+    """
+    product_ids = {int(pk) for pk in product_ids if pk}
+    if not product_ids:
+        return
+    locations = list(
+        InventoryLocation.objects.select_for_update(of=("self",)).filter(
+            product_id__in=product_ids
+        )
+    )
+    to_update = []
+    for location in locations:
+        if int(location.quantity or 0) > 0:
+            location.quantity = 0
+            to_update.append(location)
+    if to_update:
+        InventoryLocation.objects.bulk_update(to_update, fields=["quantity"])
 
 
 # --------------------------------------------------------------------------- #
@@ -616,11 +640,107 @@ def _po_item_desired_incoming(item) -> int:
     return max(0, int(item.quantity or 0) - int(item.received_quantity or 0))
 
 
+def _rejected_incoming_quantity(item) -> int:
+    total = (
+        InventoryReservation.objects.filter(
+            purchase_order_item_id=item.pk,
+            kind=ReservationKindChoices.INCOMING,
+            status=ReservationStatusChoices.REJECTED,
+        ).aggregate(total=Sum("quantity"))["total"]
+    )
+    return int(total or 0)
+
+
+def _lock_incoming_reservation(reservation) -> InventoryReservation:
+    pk = reservation if isinstance(reservation, int) else reservation.pk
+    row = (
+        InventoryReservation.objects.select_for_update(of=("self",))
+        .select_related(
+            "inventory_location__location",
+            "product",
+            "purchase_order_item__order",
+        )
+        .get(pk=pk)
+    )
+    if row.kind != ReservationKindChoices.INCOMING:
+        raise ValueError("Only incoming reservations can be accepted or rejected")
+    if row.status != ReservationStatusChoices.ACTIVE:
+        raise ValueError("Only active incoming reservations can be accepted or rejected")
+    if not row.purchase_order_item_id:
+        raise ValueError("Incoming reservation is missing a purchase order item")
+    return row
+
+
+@transaction.atomic
+def accept_incoming(
+    reservation, quantity: int | None = None
+) -> InventoryReservation:
+    """Add incoming units to on-hand and mark them received on the PO line.
+
+    ``quantity`` defaults to the remaining reservation quantity. The PO line's
+    ``received_quantity`` is advanced and incoming rows are re-synced.
+    """
+    from inventory.services.locations import add_on_hand
+    from purchase_order.constants import OrderStatusChoices
+    from purchase_order.models import OrderItem
+
+    row = _lock_incoming_reservation(reservation)
+    remaining = int(row.quantity or 0)
+    qty = remaining if quantity is None else int(quantity)
+    if qty < 1:
+        raise ValueError("quantity must be at least 1")
+    if qty > remaining:
+        raise ValueError(f"quantity {qty} exceeds remaining incoming {remaining}")
+
+    po_item = row.purchase_order_item
+    ordered = int(po_item.quantity or 0)
+    already_received = int(po_item.received_quantity or 0)
+    open_qty = max(0, ordered - already_received)
+    if open_qty <= 0:
+        raise ValueError("Purchase order item is already fully received")
+    qty = min(qty, open_qty)
+
+    add_on_hand(row.product, row.inventory_location.location, qty)
+    OrderItem.objects.filter(pk=po_item.pk).update(
+        received_quantity=already_received + qty,
+        updated_at=timezone.now(),
+    )
+    po_item.refresh_from_db()
+    sync_incoming_for_po_items([po_item])
+
+    purchase_order = po_item.order
+    still_open = OrderItem.objects.filter(
+        order=purchase_order, received_quantity__lt=F("quantity")
+    ).exists()
+    if not still_open:
+        purchase_order.status = OrderStatusChoices.PROCESSED
+        purchase_order.save(update_fields=["status"])
+
+    row.refresh_from_db()
+    return row
+
+
+@transaction.atomic
+def reject_incoming(reservation) -> InventoryReservation:
+    """Deactivate an incoming row without adding on-hand."""
+    row = _lock_incoming_reservation(reservation)
+    loc_ids, product_ids = _close_rows(
+        [row],
+        ReservationStatusChoices.REJECTED,
+        f"PO item {row.purchase_order_item_id} incoming rejected",
+    )
+    recompute_location_counters(loc_ids, product_ids=product_ids)
+    row.refresh_from_db()
+    return row
+
+
 @transaction.atomic
 def sync_incoming_for_po_items(items: Iterable) -> None:
     """Align ``incoming`` rows with ``quantity - received_quantity`` per PO line.
 
     Fully received lines are marked ``fulfilled``; canceled POs are ``released``.
+    Rejected incoming is left closed; only quantity beyond the rejected total
+    is recreated (e.g. a later PO quantity increase).
     """
     for item in items:
         if not item.product_id:
@@ -667,12 +787,15 @@ def sync_incoming_for_po_items(items: Iterable) -> None:
                     else:
                         row.save(update_fields=["quantity", "updated_at"])
         else:
+            extra = desired - _rejected_incoming_quantity(item)
+            if extra <= 0:
+                continue
             location = _incoming_target_location(item)
             InventoryReservation.objects.create(
                 inventory_location=location,
                 product_id=item.product_id,
                 kind=ReservationKindChoices.INCOMING,
-                quantity=desired,
+                quantity=extra,
                 purchase_order_item=item,
                 note=f"PO {getattr(item.order, 'po_number', item.order_id)}",
             )

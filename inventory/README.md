@@ -2,15 +2,14 @@
 
 ## Module purpose
 
-`inventory` manages product catalog structure (parent product + variants), per-location stock, and auditable stock movement history.  
+`inventory` manages product catalog structure (parent product + variants) and per-location stock.  
 It also handles Shopify inventory synchronization (pull + webhook-driven updates + outbound quantity push) for clients that enable Shopify inventory integration.
 
 ## What this module owns
 
 - Product and variant domain (`Product`) with vendor/client linkage and alert thresholds.
 - Physical stock location domain (`Location`, `InventoryLocation`).
-- Stock movement domain (`StockMovement`) as the canonical write path for quantity changes.
-- Inventory API surface (products, variants, locations, stock movements, webhook endpoint).
+- Inventory API surface (products, variants, locations, webhook endpoint).
 - Shopify integration adapter (`inventory.integration.shopify`) and sync orchestration.
 - Reorder logic (`ReorderService`) for low-stock scans and reorder recommendations.
 - Inventory management commands for Shopify sync/webhook registration and vendor CSV import.
@@ -18,19 +17,18 @@ It also handles Shopify inventory synchronization (pull + webhook-driven updates
 ## Main data flow
 
 - Product creation/update goes through `ProductSerializer`; variants can be created/updated in the same payload.
-- Quantity mutations are modeled as `StockMovement` entries with optional `location_changes`.  
-  `StockMovement.save()` computes location updates, applies creates/updates/deletes on `InventoryLocation`, and updates product-level cache fields.
-- Product quantity is derived dynamically from `InventoryLocation` totals (variant-level for child SKUs, summed variant totals for parent products).
+- Quantity mutations write `InventoryLocation` rows (nested `inventory_locations` on product/variant upserts, or `add_on_hand` / `set_on_hand` helpers). Omitted locations are left in place.
+- Product quantity is derived dynamically from `InventoryLocation` totals (variant-level for child SKUs, summed variant totals for parent products). `InventoryLocation.save()` / bulk helpers call `recompute_product_reserved`, which refreshes `Product.total_quantity`.
 - For Shopify-enabled clients, location quantity changes can trigger Shopify writes via `set_inventory_quantities`.
 - Low-stock checks (`ReorderService.check_all_stock_levels`) produce alert payloads; alerts can become `Task` + `Notification` records.
 - Shopify webhook (`inventory_levels/update`) pulls the changed product by inventory item ID, then upserts parent/variant/location data locally.
 
 ## API endpoints and what each endpoint does
 
-Base routes are under this app’s router (`products`, `locations`, `stock-movements`) plus explicit paths.
+Base routes are under this app’s router (`products`, `locations`) plus explicit paths.
 
 - `GET /products/`: list parent products only (`parent is null`).
-- `POST /products/`: create product with nested variants + initial stock movement data.
+- `POST /products/`: create product with nested variants and optional `inventory_locations`.
 - `GET /products/list-mini/`: lightweight parent list with annotated `count_variant` and `total_quantity`.
 - `GET /products/{id}/variants/`: list variants for one parent product.
 - `GET /products/brands/`: distinct brand values (cached).
@@ -45,8 +43,6 @@ Base routes are under this app’s router (`products`, `locations`, `stock-movem
 - `GET|POST|PATCH|DELETE /locations/lfb-locations/`: list/manage physical `Location` records.
 - `GET /locations/putaway-suggestions/?product=<id>&quantity=<n>`: ranked warehouse location suggestions for storing received stock (consolidation first, then dimensional fit and best-fit remaining capacity).
 - `GET /locations/shopify-locations/?store_code=...`: cached Shopify location list.
-- `GET /stock-movements/`: list stock movement history.
-- `POST /stock-movements/`: create stock movement; this is the intended write path for inventory quantity change.
 - `POST /webhooks/shopify/inventory/`: Shopify inventory update webhook receiver.
 - `POST /generate-store-reorder/`: returns store-level reorder payload for a client ID.
 
@@ -65,10 +61,7 @@ Base routes are under this app’s router (`products`, `locations`, `stock-movem
   - FK `product`, FK `location`, optional FK `client`.
   - Unique together on `(product, location, client)`.
   - Optional Shopify location metadata in `shopify_integration`.
-- `StockMovement`
-  - FK `product`, FK `staff -> user.User`.
-  - Stores `quantity_before`, `quantity_delta`, `quantity_after`, type/source/note/timestamp.
-  - Applies location-level adjustments and enforces non-negative stock per location.
+  - On-hand writes go through `inventory.services.locations` (`add_on_hand` / `set_on_hand`) so reservation caches stay current.
 
 ## Background jobs / async processing
 
@@ -102,12 +95,10 @@ Base routes are under this app’s router (`products`, `locations`, `stock-movem
 ## Known caveats, edge cases, and design notes
 
 - Inferred from code: `register_shopify_webhooks` imports `stores` from `inventory.integration.shopify`, but that symbol is not defined there; command likely fails unless code is updated.
-- Inferred from code: legacy tests reference removed enum names (`StockMovement.MovementTypeChoices.SHIPMENT`, `SourceChoices` on model class) and can fail if executed without fixes.
 - `InventoryLocationManager.bulk_update()` ignores `update_shopify` args and does not push Shopify quantity updates on bulk updates; outbound sync is mainly on bulk create path and explicit Shopify sync calls.
 - `ProductFilterSet.is_low_stock` filters against `total_quantity`, which is only annotated on specific list query paths (for example `list-mini`), so behavior can vary by endpoint/queryset.
 - Webhook endpoint accepts unauthenticated POST and does not validate Shopify HMAC signature; trust is based on endpoint secrecy/network assumptions.
 - `_execute_graphql()` currently prints raw Shopify payloads, which may leak verbose API data into logs/stdout.
-- `StockMovement.get_location_adjustment_entities()` computes `to_delete_inventory_locations` but manager `bulk_create()` path does not delete those rows; deletion occurs only in model `save()` flow.
 
 ## Daily maintenance note
 

@@ -5,20 +5,24 @@ from decimal import Decimal
 from unittest.mock import patch
 
 import pandas as pd
+from django.core.exceptions import ValidationError
 from django.test import TestCase
 from django.utils import timezone
 from rest_framework.request import Request
 from rest_framework.test import APIRequestFactory
 
-from client.constants import RestockSuggestionStatusChoices
+from client.constants import (
+    RestockRejectReasonChoices,
+    RestockSuggestionStatusChoices,
+)
 from client.models import Company, OrderItem, RestockSuggestion, RestockSuggestionItem
-from client.schemas import RestockSuggestionItemListSchema, RestockSuggestionItemSchema
 # Importing client.serializers first hits a project↔client serializer cycle;
 # project.serializers must be fully loaded so ProjectMiniSerializer is available.
 import project.serializers  # noqa: F401
 from client.serializers.restock_suggestion import RestockSuggestionSerializer
 from client.services.hattie_b import (
     DEFICIT_DF_COLUMNS,
+    build_restock_suggestions_for_deficit_data,
     create_restock_suggestions_from_pmix_data,
     get_deficit_quantity_df_for_client,
     load_compound_restock_suggestions_with_product_information,
@@ -232,6 +236,141 @@ class NestedSerializerUpsertTests(TestCase):
         self.assertEqual(self.item.quantity_reserved, 0)
         self.product.refresh_from_db()
         self.assertEqual(self.product.reserved_quantity, 0)
+        location = self.product.inventory_locations.get()
+        self.assertEqual(location.quantity, 20)
+        self.assertEqual(self.product.total_quantity, 20)
+
+    def _save_items(self, suggestion, items):
+        serializer = RestockSuggestionSerializer(
+            suggestion, data={"items": items}, partial=True
+        )
+        self.assertTrue(serializer.is_valid(), serializer.errors)
+        serializer.save()
+        return serializer
+
+    def test_out_of_stock_reject_zeros_on_hand(self):
+        self._save_items(
+            self.suggestion,
+            [
+                {
+                    "id": self.item.pk,
+                    "product_id": self.product.pk,
+                    "quantity_accepted": 4,
+                    "is_active": False,
+                    "reject_reason": RestockRejectReasonChoices.OUT_OF_STOCK,
+                }
+            ],
+        )
+
+        self.item.refresh_from_db()
+        self.assertFalse(self.item.is_active)
+        self.assertEqual(
+            self.item.reject_reason, RestockRejectReasonChoices.OUT_OF_STOCK
+        )
+        self.assertEqual(self.item.quantity_reserved, 0)
+        location = self.product.inventory_locations.get()
+        self.assertEqual(location.quantity, 0)
+        self.product.refresh_from_db()
+        self.assertEqual(self.product.reserved_quantity, 0)
+        self.assertEqual(self.product.total_quantity, 0)
+        self.assertEqual(self.product.available_quantity, 0)
+
+    def test_out_of_stock_reject_keeps_other_holds(self):
+        self._save_items(
+            self.suggestion,
+            [
+                {
+                    "id": self.item.pk,
+                    "product_id": self.product.pk,
+                    "quantity_accepted": 4,
+                }
+            ],
+        )
+        other_suggestion = _suggestion(self.client_user)
+        other_item = RestockSuggestionItem.objects.create(
+            restock_suggestion=other_suggestion,
+            product=self.product,
+            product_name="Tee",
+            toast_product_identifier="Tee",
+            quantity_sold=3,
+            quantity_suggested=3,
+            quantity_accepted=3,
+            ordering=0,
+        )
+        self._save_items(
+            other_suggestion,
+            [
+                {
+                    "id": other_item.pk,
+                    "product_id": self.product.pk,
+                    "quantity_accepted": 3,
+                }
+            ],
+        )
+        self.product.refresh_from_db()
+        self.assertEqual(self.product.reserved_quantity, 7)
+
+        self._save_items(
+            self.suggestion,
+            [
+                {
+                    "id": self.item.pk,
+                    "product_id": self.product.pk,
+                    "quantity_accepted": 4,
+                    "is_active": False,
+                    "reject_reason": RestockRejectReasonChoices.OUT_OF_STOCK,
+                }
+            ],
+        )
+
+        self.item.refresh_from_db()
+        other_item.refresh_from_db()
+        self.assertEqual(self.item.quantity_reserved, 0)
+        self.assertEqual(other_item.quantity_reserved, 3)
+        location = self.product.inventory_locations.get()
+        self.assertEqual(location.quantity, 0)
+        self.assertEqual(location.quantity_reserved, 3)
+        self.assertEqual(location.quantity_available, -3)
+        self.product.refresh_from_db()
+        self.assertEqual(self.product.reserved_quantity, 3)
+        self.assertEqual(self.product.total_quantity, 0)
+        self.assertEqual(self.product.available_quantity, -3)
+
+    def test_out_of_stock_reject_does_not_rezero_on_repatch(self):
+        self._save_items(
+            self.suggestion,
+            [
+                {
+                    "id": self.item.pk,
+                    "product_id": self.product.pk,
+                    "quantity_accepted": 4,
+                    "is_active": False,
+                    "reject_reason": RestockRejectReasonChoices.OUT_OF_STOCK,
+                }
+            ],
+        )
+        location = self.product.inventory_locations.get()
+        location.quantity = 20
+        location.save()
+        self.product.refresh_from_db()
+        self.assertEqual(self.product.total_quantity, 20)
+
+        self._save_items(
+            self.suggestion,
+            [
+                {
+                    "id": self.item.pk,
+                    "product_id": self.product.pk,
+                    "is_active": False,
+                    "reject_reason": RestockRejectReasonChoices.OUT_OF_STOCK,
+                }
+            ],
+        )
+
+        location.refresh_from_db()
+        self.assertEqual(location.quantity, 20)
+        self.product.refresh_from_db()
+        self.assertEqual(self.product.total_quantity, 20)
 
 
 class PmixAndApprovalTests(TestCase):
@@ -245,20 +384,17 @@ class PmixAndApprovalTests(TestCase):
     )
     def test_pmix_create_builds_item_rows_and_holds(self, mock_load):
         mock_load.return_value = {
-            self.client_user.pk: RestockSuggestionItemListSchema(
-                [
-                    RestockSuggestionItemSchema(
-                        toast_product_identifier="Pmix Tee",
-                        product_id=self.product.pk,
-                        product_name="Pmix Tee",
-                        quantity_sold=6,
-                        quantity_suggested=6,
-                        quantity_accepted=6,
-                        quantity_reserved=6,
-                        is_active=True,
-                    )
-                ]
-            )
+            self.client_user.pk: [
+                RestockSuggestionItem(
+                    toast_product_identifier="Pmix Tee",
+                    product_id=self.product.pk,
+                    product_name="Pmix Tee",
+                    quantity_sold=6,
+                    quantity_suggested=6,
+                    quantity_accepted=6,
+                    is_active=True,
+                )
+            ]
         }
 
         created = create_restock_suggestions_from_pmix_data(pd.DataFrame())
@@ -270,6 +406,32 @@ class PmixAndApprovalTests(TestCase):
         self.assertEqual(item.ordering, 0)
         self.product.refresh_from_db()
         self.assertEqual(self.product.reserved_quantity, 6)
+
+    @patch(
+        "client.services.hattie_b.load_compound_restock_suggestions_with_product_information"
+    )
+    def test_pmix_create_rejects_invalid_lines_via_model_validation(self, mock_load):
+        mock_load.return_value = {
+            self.client_user.pk: [
+                RestockSuggestionItem(
+                    toast_product_identifier="Pmix Tee",
+                    product_id=self.product.pk,
+                    product_name="Pmix Tee",
+                    quantity_sold=6,
+                    quantity_suggested=0,
+                    quantity_accepted=0,
+                    is_active=False,
+                    reject_reason="not_a_valid_reason",
+                )
+            ]
+        }
+
+        with self.assertRaises(ValidationError) as ctx:
+            create_restock_suggestions_from_pmix_data(pd.DataFrame())
+
+        self.assertIn("reject_reason", ctx.exception.message_dict)
+        self.assertFalse(RestockSuggestion.objects.exists())
+        self.assertFalse(RestockSuggestionItem.objects.exists())
 
     @patch("client.services.restock_suggestion.create_packing_slip_file")
     def test_approval_transfers_hold_to_customer_order(self, mock_packing_slip):
@@ -387,7 +549,9 @@ class DeficitAndReportTests(TestCase):
 
     @patch("client.services.hattie_b.get_products_in_inventory")
     @patch("client.services.hattie_b.get_deficit_quantity_df_for_client")
-    def test_unmatched_pmix_lines_are_omitted(self, mock_deficit, mock_products):
+    def test_unmatched_pmix_lines_are_kept_as_not_in_scout(
+        self, mock_deficit, mock_products
+    ):
         mock_products.return_value = {
             "Known Tee": {
                 "id": self.product.pk,
@@ -397,33 +561,132 @@ class DeficitAndReportTests(TestCase):
                 "minimum_order_quantity": 1,
                 "in_hands_quantity": 20,
                 "reserved_quantity": 0,
+                "is_active": True,
             }
         }
         mock_deficit.return_value = pd.DataFrame(columns=DEFICIT_DF_COLUMNS)
 
         result = load_compound_restock_suggestions_with_product_information(
             {
-                self.client_user.pk: RestockSuggestionItemListSchema(
-                    [
-                        RestockSuggestionItemSchema(
-                            toast_product_identifier="Known Tee",
-                            quantity_sold=4,
-                            quantity_suggested=4,
-                        ),
-                        RestockSuggestionItemSchema(
-                            toast_product_identifier="Unknown Tee",
-                            quantity_sold=3,
-                            quantity_suggested=3,
-                        ),
-                    ]
-                )
+                self.client_user.pk: [
+                    RestockSuggestionItem(
+                        toast_product_identifier="Known Tee",
+                        quantity_sold=4,
+                        quantity_suggested=4,
+                        quantity_accepted=4,
+                    ),
+                    RestockSuggestionItem(
+                        toast_product_identifier="Unknown Tee",
+                        quantity_sold=3,
+                        quantity_suggested=3,
+                        quantity_accepted=3,
+                        gross_amount=Decimal("30.00"),
+                    ),
+                ]
+            }
+        )
+
+        items = list(result[self.client_user.pk])
+        self.assertEqual(len(items), 2)
+        known, unknown = items
+        self.assertEqual(known.toast_product_identifier, "Known Tee")
+        self.assertEqual(known.product_id, self.product.pk)
+        self.assertTrue(known.is_active)
+        self.assertEqual(known.quantity_suggested, 4)
+        self.assertEqual(known.quantity_accepted, 4)
+
+        self.assertEqual(unknown.toast_product_identifier, "Unknown Tee")
+        self.assertIsNone(unknown.product_id)
+        self.assertEqual(unknown.product_name, "Unknown Tee")
+        self.assertFalse(unknown.is_active)
+        self.assertEqual(
+            unknown.reject_reason, RestockRejectReasonChoices.NOT_IN_SCOUT
+        )
+        self.assertEqual(unknown.quantity_sold, 3)
+        self.assertEqual(unknown.quantity_suggested, 0)
+        self.assertEqual(unknown.quantity_accepted, 0)
+        self.assertEqual(unknown.gross_amount, Decimal("30.00"))
+        # Unsaved line passes model validation with the new reason.
+        unknown.full_clean(exclude=["restock_suggestion", "product"])
+
+    @patch("client.services.hattie_b.get_products_in_inventory")
+    @patch("client.services.hattie_b.get_deficit_quantity_df_for_client")
+    def test_inactive_product_lines_are_kept_as_discontinued(
+        self, mock_deficit, mock_products
+    ):
+        mock_products.return_value = {
+            "Old Tee": {
+                "id": self.product.pk,
+                "name": "Old Tee",
+                "display_name": "Old Tee Display",
+                "image": "old.png",
+                "minimum_order_quantity": 1,
+                "in_hands_quantity": 20,
+                "reserved_quantity": 0,
+                "is_active": False,
+            }
+        }
+        mock_deficit.return_value = pd.DataFrame(columns=DEFICIT_DF_COLUMNS)
+
+        result = load_compound_restock_suggestions_with_product_information(
+            {
+                self.client_user.pk: [
+                    RestockSuggestionItem(
+                        toast_product_identifier="Old Tee",
+                        quantity_sold=5,
+                        quantity_suggested=5,
+                        quantity_accepted=5,
+                    ),
+                ]
             }
         )
 
         items = list(result[self.client_user.pk])
         self.assertEqual(len(items), 1)
-        self.assertEqual(items[0].toast_product_identifier, "Known Tee")
-        self.assertEqual(items[0].product_id, self.product.pk)
+        line = items[0]
+        self.assertEqual(line.product_id, self.product.pk)
+        self.assertEqual(line.product_name, "Old Tee Display")
+        self.assertEqual(line.image, "old.png")
+        self.assertFalse(line.is_active)
+        self.assertEqual(line.reject_reason, RestockRejectReasonChoices.DISCONTINUED)
+        self.assertEqual(line.quantity_sold, 5)
+        self.assertEqual(line.quantity_suggested, 0)
+        self.assertEqual(line.quantity_accepted, 0)
+        self.assertEqual(line.desired_reserved_quantity, 0)
+        line.full_clean(exclude=["restock_suggestion", "product"])
+        # No in-memory reservation should have been taken for a discontinued line.
+        self.assertEqual(
+            mock_products.return_value["Old Tee"]["reserved_quantity"], 0
+        )
+
+    @patch("client.services.hattie_b.get_products_in_inventory")
+    def test_discontinued_products_are_not_resuggested_from_deficit(
+        self, mock_products
+    ):
+        # A previously approved-short line for an inactive product must not
+        # produce a fresh deficit suggestion.
+        RestockSuggestionItem.objects.create(
+            restock_suggestion=_suggestion(self.client_user),
+            product=self.product,
+            product_name="Old Tee",
+            toast_product_identifier="Old Tee",
+            quantity_sold=12,
+            quantity_suggested=12,
+            quantity_accepted=12,
+        )
+        mock_products.return_value = {
+            self.product.pk: {
+                "name": "Old Tee",
+                "minimum_order_quantity": 1,
+                "in_hands_quantity": 20,
+                "reserved_quantity": 0,
+                "is_active": False,
+            }
+        }
+
+        deficit_df = get_deficit_quantity_df_for_client(self.client_user.pk)
+        self.assertEqual(int(deficit_df.iloc[0]["deficit"]), 12)
+        self.assertEqual(build_restock_suggestions_for_deficit_data(deficit_df), [])
 
     def test_merch_sales_restock_aggregates_item_join(self):
         suggestion = _suggestion(self.client_user)

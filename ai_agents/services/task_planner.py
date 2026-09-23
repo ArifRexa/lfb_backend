@@ -28,6 +28,7 @@ other Bravo workflows.
 
 from __future__ import annotations
 
+from decimal import Decimal, InvalidOperation
 import logging
 from datetime import date, datetime, timedelta
 from typing import Any, Optional
@@ -42,8 +43,9 @@ from ai_agents.task_templates import (
 )
 from ai_agents.tools.project_tools import GetProjectDetailsTool
 from ai_agents.vault.tools import VaultSearchTool
-from project.constants import TaskStatusChoices
+from project.constants import TaskComplexityChoices, TaskStatusChoices, TaskTypeChoices
 from project.models import Project, Task
+from user.models import User
 
 logger = logging.getLogger(__name__)
 
@@ -232,6 +234,11 @@ def initialize_draft(
         "available_days": available_days,
     }
 
+    from ai_agents.services.task_plan_learning import build_planner_learning_context
+
+    work_type = project_details.get("work_type") or project_details.get("work_type_category")
+    plan_learning_context = build_planner_learning_context(work_type)
+
     template_ref = {
         "name": filled_template.get("work_type", template.get("work_type", "")),
         "main_tasks": [
@@ -282,6 +289,7 @@ def initialize_draft(
         "vault_context": vault_hits,
         "missing": missing,
         "today": today.isoformat(),
+        "plan_learning_context": plan_learning_context,
     }
 
 
@@ -303,7 +311,193 @@ _TASK_KEYS = {
     "dependent_status",
     "section",
     "production_stage",
+    "estimated_hours",
+    "task_type",
+    "complexity",
+    "assignee_id",
 }
+
+
+def resolve_draft_task_assignee(
+    merged: dict,
+    *,
+    project: Project | None = None,
+) -> User | None:
+    """Resolve assignee from draft entry: assignee_id, then role, then routing."""
+    assignee_id = merged.get("assignee_id")
+    if assignee_id is not None and assignee_id != "":
+        try:
+            uid = int(assignee_id)
+        except (TypeError, ValueError):
+            return None
+        return User.objects.filter(pk=uid, is_active=True).first()
+
+    from ai_agents.tools.task_tools import map_role_to_user
+    from project.services.task_routing import infer_task_type, route_task
+
+    role_val = merged.get("role")
+    if role_val:
+        return map_role_to_user(role_val)
+
+    inferred_type = infer_task_type(merged.get("name") or "", merged.get("description") or "")
+    if inferred_type:
+        return route_task(inferred_type)
+    if merged.get("task_type"):
+        return route_task(merged["task_type"])
+    return None
+
+
+def _parse_draft_due_at(merged: dict) -> datetime | None:
+    due_at_raw = merged.get("due_at")
+    if not due_at_raw:
+        return None
+    try:
+        if isinstance(due_at_raw, datetime):
+            return due_at_raw
+        return datetime.fromisoformat(str(due_at_raw).replace("Z", "+00:00"))
+    except ValueError:
+        logger.warning(
+            "[task_planner] invalid due_at %r on draft %s — committing without",
+            due_at_raw,
+            merged.get("draft_id"),
+        )
+        return None
+
+
+def _resolve_draft_parent_and_depends(
+    merged: dict,
+    draft_to_real: dict[str, int],
+) -> tuple[Task | None, Task | None, str | None]:
+    parent_task = None
+    parent_ref = merged.get("parent_draft_id")
+    if parent_ref:
+        real_parent_id = draft_to_real.get(parent_ref)
+        if real_parent_id:
+            parent_task = Task.objects.filter(id=real_parent_id).first()
+        if not parent_task:
+            return None, None, (
+                f"Cannot commit subtask {merged['draft_id']}: parent "
+                f"{parent_ref} hasn't been committed yet."
+            )
+
+    depends_on_task = None
+    depends_ref = merged.get("depends_on_draft_id")
+    if depends_ref:
+        real_dep_id = draft_to_real.get(depends_ref)
+        if real_dep_id:
+            depends_on_task = Task.objects.filter(id=real_dep_id).first()
+        if not depends_on_task:
+            return None, None, (
+                f"Cannot commit task {merged['draft_id']}: depends_on "
+                f"{depends_ref} hasn't been committed yet."
+            )
+    return parent_task, depends_on_task, None
+
+
+def _create_task_from_draft_entry(
+    merged: dict,
+    *,
+    project_id: int,
+    project: Project | None,
+    draft_to_real: dict[str, int],
+) -> tuple[Task | None, User | None, str | None]:
+    """Create a Task from a merged draft entry. Returns (task, assignee, error)."""
+    parent_task, depends_on_task, err = _resolve_draft_parent_and_depends(merged, draft_to_real)
+    if err:
+        return None, None, err
+
+    assignee = resolve_draft_task_assignee(merged, project=project)
+    est_err = _normalize_draft_estimation_fields(merged, project=project, assignee=assignee)
+    if est_err:
+        return None, None, est_err
+
+    due_at_parsed = _parse_draft_due_at(merged)
+    task_kwargs: dict[str, Any] = {
+        "project_id": project_id,
+        "name": merged["name"],
+        "description": merged.get("description") or "",
+        "priority": merged.get("priority", 3),
+        "due_at": due_at_parsed,
+        "status": TaskStatusChoices.AWAITING_APPROVAL,
+        "parent": parent_task,
+        "depends_on": depends_on_task,
+        "dependent_status": merged.get("dependent_status") or "completed",
+        "assignee": assignee,
+        "is_ai_generated": True,
+    }
+    if merged.get("task_type"):
+        task_kwargs["task_type"] = merged["task_type"]
+    if merged.get("complexity"):
+        task_kwargs["complexity"] = merged["complexity"]
+    if merged.get("estimated_hours") is not None:
+        task_kwargs["estimated_hours"] = Decimal(str(merged["estimated_hours"])).quantize(
+            Decimal("0.01")
+        )
+
+    try:
+        task = Task.objects.create(**task_kwargs)
+    except Exception as exc:
+        logger.error(
+            "[task_planner] failed to create Task for draft %s: %s",
+            merged.get("draft_id"),
+            exc,
+        )
+        return None, assignee, f"Failed to create task: {exc}"
+    return task, assignee, None
+
+
+def _normalize_draft_estimation_fields(
+    item: dict,
+    *,
+    project: Project | None = None,
+    assignee=None,
+) -> str | None:
+    """Validate/coerce estimation fields on a draft task. Returns error message or None."""
+    tt = item.get("task_type")
+    if tt is not None and tt != "":
+        tt = str(tt).strip().lower()
+        if tt not in TaskTypeChoices.values:
+            return f"Invalid task_type {tt!r} on draft task {item.get('draft_id')!r}"
+        item["task_type"] = tt
+    else:
+        item.pop("task_type", None)
+
+    cx = item.get("complexity")
+    if cx is not None and cx != "":
+        cx = str(cx).strip().lower()
+        if cx not in TaskComplexityChoices.values:
+            return f"Invalid complexity {cx!r} on draft task {item.get('draft_id')!r}"
+        item["complexity"] = cx
+    else:
+        item.pop("complexity", None)
+
+    eh = item.get("estimated_hours")
+    if eh is not None and eh != "":
+        try:
+            value = Decimal(str(eh))
+            if value < 0:
+                return f"estimated_hours must be non-negative on {item.get('draft_id')!r}"
+            item["estimated_hours"] = float(value.quantize(Decimal("0.01")))
+        except (InvalidOperation, ValueError):
+            return f"Invalid estimated_hours {eh!r} on draft task {item.get('draft_id')!r}"
+    else:
+        item.pop("estimated_hours", None)
+
+    if item.get("estimated_hours") is None and item.get("task_type") and item.get("complexity"):
+        from ai_agents.services.estimation import estimate_task_hours
+
+        client = getattr(project, "client", None) if project else None
+        hours = estimate_task_hours(
+            item["task_type"],
+            item["complexity"],
+            item.get("name") or "",
+            item.get("description") or "",
+            assignee=assignee,
+            client=client,
+        )
+        item["estimated_hours"] = float(hours)
+
+    return None
 
 
 def populate_draft_tasks(draft_id: int, tasks: list[dict]) -> dict[str, Any]:
@@ -325,6 +519,9 @@ def populate_draft_tasks(draft_id: int, tasks: list[dict]) -> dict[str, Any]:
     if draft.status != WorkflowDraft.Status.IN_PROGRESS:
         return {"error": f"Draft {draft_id} is {draft.status}, cannot modify"}
 
+    project_id = (draft.draft_payload or {}).get("project", {}).get("id")
+    project = Project.objects.filter(id=project_id).select_related("client").first() if project_id else None
+
     cleaned: list[dict] = []
     seen_ids: set[str] = set()
     for raw in tasks:
@@ -344,6 +541,9 @@ def populate_draft_tasks(draft_id: int, tasks: list[dict]) -> dict[str, Any]:
         item.setdefault("dependent_status", "completed")
         item["status"] = "pending"
         item["real_task_id"] = None
+        err = _normalize_draft_estimation_fields(item, project=project)
+        if err:
+            return {"error": err}
         cleaned.append(item)
 
     valid_ids = {t["draft_id"] for t in cleaned}
@@ -467,6 +667,9 @@ def get_draft_task_form_args(
         "priority": target.get("priority", 3),
         "due_at": target.get("due_at"),
         "role": target.get("role") or "",
+        "estimated_hours": target.get("estimated_hours"),
+        "task_type": target.get("task_type") or "",
+        "complexity": target.get("complexity") or "",
     }
 
 
@@ -552,6 +755,16 @@ def commit_draft_task(
             )
         except WorkflowDraft.DoesNotExist:
             return {"error": f"Task-planning draft {draft_id} not found"}
+        if draft.status in (
+            WorkflowDraft.Status.PM_APPROVED,
+            WorkflowDraft.Status.OWNER_COMMITTED,
+        ):
+            return {
+                "error": (
+                    f"Draft {draft_id} is {draft.status}; use owner commit-all "
+                    "instead of per-task commit."
+                )
+            }
         payload = dict(draft.draft_payload or {})
         tasks: list[dict] = payload.get("tasks", [])
         if not tasks:
@@ -577,85 +790,18 @@ def commit_draft_task(
         if not project_id:
             return {"error": "Draft has no project_id — cannot commit"}
 
-        # Resolve parent / depends_on draft ids to real DB ids using prior commits
+        project = Project.objects.filter(id=project_id).select_related("client").first()
+
         draft_to_real: dict[str, int] = payload.get("draft_to_real_id", {})
 
-        parent_task = None
-        parent_ref = merged.get("parent_draft_id")
-        if parent_ref:
-            real_parent_id = draft_to_real.get(parent_ref)
-            if real_parent_id:
-                parent_task = Task.objects.filter(id=real_parent_id).first()
-            if not parent_task:
-                return {
-                    "error": (
-                        f"Cannot commit subtask {merged['draft_id']}: parent "
-                        f"{parent_ref} hasn't been committed yet."
-                    )
-                }
-
-        depends_on_task = None
-        depends_ref = merged.get("depends_on_draft_id")
-        if depends_ref:
-            real_dep_id = draft_to_real.get(depends_ref)
-            if real_dep_id:
-                depends_on_task = Task.objects.filter(id=real_dep_id).first()
-            if not depends_on_task:
-                return {
-                    "error": (
-                        f"Cannot commit task {merged['draft_id']}: depends_on "
-                        f"{depends_ref} hasn't been committed yet."
-                    )
-                }
-
-        # Parse due_at
-        due_at_parsed = None
-        due_at_raw = merged.get("due_at")
-        if due_at_raw:
-            try:
-                if isinstance(due_at_raw, datetime):
-                    due_at_parsed = due_at_raw
-                else:
-                    due_at_parsed = datetime.fromisoformat(str(due_at_raw).replace("Z", "+00:00"))
-            except ValueError:
-                logger.warning(
-                    "[task_planner] invalid due_at %r on draft %s — committing without",
-                    due_at_raw, merged["draft_id"],
-                )
-
-        # Auto-assign: explicit role → infer from title/description → route_task
-        from ai_agents.tools.task_tools import map_role_to_user
-        from project.services.task_routing import infer_task_type, route_task
-        role_val = merged.get("role")
-        if role_val:
-            assignee = map_role_to_user(role_val)
-        else:
-            inferred_type = infer_task_type(merged["name"], merged.get("description") or "")
-            if inferred_type:
-                logger.debug(
-                    "[task_planner] inferred task_type=%s from name=%r", inferred_type, merged["name"]
-                )
-                assignee = route_task(inferred_type)
-            else:
-                assignee = None
-
-        try:
-            task = Task.objects.create(
-                project_id=project_id,
-                name=merged["name"],
-                description=merged.get("description") or "",
-                priority=merged.get("priority", 3),
-                due_at=due_at_parsed,
-                status=TaskStatusChoices.AWAITING_APPROVAL,
-                parent=parent_task,
-                depends_on=depends_on_task,
-                dependent_status=merged.get("dependent_status") or "completed",
-                assignee=assignee,
-                is_ai_generated=True,
-            )
-        except Exception as exc:
-            logger.error("[task_planner] failed to create Task for draft %s: %s", merged["draft_id"], exc)
-            return {"error": f"Failed to create task: {exc}"}
+        task, assignee, create_err = _create_task_from_draft_entry(
+            merged,
+            project_id=project_id,
+            project=project,
+            draft_to_real=draft_to_real,
+        )
+        if create_err:
+            return {"error": create_err}
 
         # Update payload
         for t in tasks:
@@ -698,6 +844,198 @@ def commit_draft_task(
         "next_draft_id": next_task["draft_id"] if next_task else None,
         "next_name": next_task["name"] if next_task else None,
         "all_done": all_done,
+    }
+
+
+def pm_approve_draft(draft_id: int, *, approved_by: User) -> dict[str, Any]:
+    """Soft thumbs-up: in_progress → pm_approved (no Task rows created)."""
+    with transaction.atomic():
+        try:
+            draft = WorkflowDraft.objects.select_for_update().get(
+                id=draft_id,
+                workflow_type=WORKFLOW_TYPE,
+            )
+        except WorkflowDraft.DoesNotExist:
+            return {"error": f"Task-planning draft {draft_id} not found"}
+
+        if draft.status != WorkflowDraft.Status.IN_PROGRESS:
+            return {"error": f"Draft {draft_id} is {draft.status}; cannot pm-approve"}
+
+        payload = draft.draft_payload or {}
+        tasks: list[dict] = payload.get("tasks", [])
+        if not tasks:
+            return {"error": "Draft has no tasks to approve"}
+
+        if any(t.get("status") == "committed" for t in tasks):
+            return {
+                "error": (
+                    "Draft has tasks already committed via HITL; "
+                    "cannot soft-approve the whole plan."
+                )
+            }
+
+        pending = [t for t in tasks if t.get("status") == "pending"]
+        if not pending:
+            return {"error": "No pending tasks to approve"}
+
+        total_hours = sum(
+            float(t.get("estimated_hours") or 0) for t in pending
+        )
+        now = timezone.now()
+        draft.status = WorkflowDraft.Status.PM_APPROVED
+        draft.pm_approved_by = approved_by
+        draft.pm_approved_at = now
+        draft.save(
+            update_fields=[
+                "status",
+                "pm_approved_by",
+                "pm_approved_at",
+                "updated_at",
+            ]
+        )
+
+    project = payload.get("project") or {}
+    return {
+        "success": True,
+        "draft_id": draft.id,
+        "status": draft.status,
+        "pm_approved_at": now.isoformat(),
+        "task_count": len(pending),
+        "total_estimated_hours": round(total_hours, 2),
+        "project": project,
+    }
+
+
+def commit_all_draft_tasks(draft_id: int, *, committed_by: User) -> dict[str, Any]:
+    """Owner commit-all: pm_approved → owner_committed; creates all pending Tasks."""
+    created: list[dict[str, Any]] = []
+    with transaction.atomic():
+        try:
+            draft = WorkflowDraft.objects.select_for_update().get(
+                id=draft_id,
+                workflow_type=WORKFLOW_TYPE,
+            )
+        except WorkflowDraft.DoesNotExist:
+            return {"error": f"Task-planning draft {draft_id} not found"}
+
+        if draft.status != WorkflowDraft.Status.PM_APPROVED:
+            return {
+                "error": (
+                    f"Draft {draft_id} is {draft.status}; "
+                    "must be pm_approved before commit-all."
+                )
+            }
+
+        payload = dict(draft.draft_payload or {})
+        tasks: list[dict] = payload.get("tasks", [])
+        pending = [t for t in tasks if t.get("status") == "pending"]
+        if not pending:
+            return {"error": "No pending tasks to commit"}
+
+        project_id = (payload.get("project") or {}).get("id")
+        if not project_id:
+            return {"error": "Draft has no project_id — cannot commit"}
+
+        project = Project.objects.filter(id=project_id).select_related("client").first()
+        draft_to_real: dict[str, int] = dict(payload.get("draft_to_real_id") or {})
+
+        for entry in pending:
+            merged = dict(entry)
+            task, assignee, create_err = _create_task_from_draft_entry(
+                merged,
+                project_id=project_id,
+                project=project,
+                draft_to_real=draft_to_real,
+            )
+            if create_err:
+                return {"error": create_err, "partial_created": created}
+
+            draft_to_real[merged["draft_id"]] = task.pk
+            entry["status"] = "committed"
+            entry["real_task_id"] = task.pk
+            created.append(
+                {
+                    "task_id": task.pk,
+                    "draft_task_id": merged["draft_id"],
+                    "name": task.name,
+                    "assignee_id": assignee.pk if assignee else None,
+                }
+            )
+
+        payload["draft_to_real_id"] = draft_to_real
+        payload["tasks"] = tasks
+        payload["current_index"] = len(tasks)
+        draft.draft_payload = payload
+        now = timezone.now()
+        draft.status = WorkflowDraft.Status.OWNER_COMMITTED
+        draft.owner_committed_by = committed_by
+        draft.owner_committed_at = now
+        draft.current_step = STEP_COMPLETED
+        draft.save(
+            update_fields=[
+                "draft_payload",
+                "status",
+                "owner_committed_by",
+                "owner_committed_at",
+                "current_step",
+                "updated_at",
+            ]
+        )
+
+    return {
+        "success": True,
+        "draft_id": draft_id,
+        "status": WorkflowDraft.Status.OWNER_COMMITTED,
+        "owner_committed_at": now.isoformat(),
+        "created_tasks": created,
+        "created_count": len(created),
+    }
+
+
+def update_draft_task_assignee(
+    draft_id: int,
+    draft_task_id: str,
+    new_assignee_id: int,
+) -> dict[str, Any]:
+    """Update assignee on a pending task inside a pm_approved draft payload."""
+    with transaction.atomic():
+        try:
+            draft = WorkflowDraft.objects.select_for_update().get(
+                id=draft_id,
+                workflow_type=WORKFLOW_TYPE,
+            )
+        except WorkflowDraft.DoesNotExist:
+            return {"error": f"Task-planning draft {draft_id} not found"}
+
+        if draft.status != WorkflowDraft.Status.PM_APPROVED:
+            return {
+                "error": (
+                    f"Draft {draft_id} is {draft.status}; "
+                    "can only reassign tentative tasks on pm_approved drafts."
+                )
+            }
+
+        if not User.objects.filter(pk=new_assignee_id, is_active=True).exists():
+            return {"error": f"Assignee user {new_assignee_id} not found or inactive"}
+
+        payload = dict(draft.draft_payload or {})
+        tasks: list[dict] = payload.get("tasks", [])
+        target = next((t for t in tasks if t.get("draft_id") == draft_task_id), None)
+        if target is None:
+            return {"error": f"Draft task {draft_task_id} not found in draft {draft_id}"}
+        if target.get("status") != "pending":
+            return {"error": f"Draft task {draft_task_id} is not pending"}
+
+        target["assignee_id"] = new_assignee_id
+        payload["tasks"] = tasks
+        draft.draft_payload = payload
+        draft.save(update_fields=["draft_payload", "updated_at"])
+
+    return {
+        "success": True,
+        "draft_id": draft_id,
+        "draft_task_id": draft_task_id,
+        "new_assignee_id": new_assignee_id,
     }
 
 

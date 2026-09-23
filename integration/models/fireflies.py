@@ -176,6 +176,18 @@ class FirefliesMeeting(ModelMixin):
         help_text="Project linked to this meeting",
         db_column="linked_project_id",
     )
+    # Throttle Iteration 2, duplicate meeting detection
+    canonical_meeting = models.ForeignKey(
+        "self",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="duplicates",
+        help_text=(
+            "If this is a duplicate recording, points to the canonical one. "
+            "Duplicates skip action-item extraction."
+        ),
+    )
 
     class Meta:
         db_table = "integration_fireflies_meetings"
@@ -191,3 +203,42 @@ class FirefliesMeeting(ModelMixin):
 
     def __str__(self):
         return f"Fireflies: {self.fireflies_id} - {self.title or 'Untitled'}"
+
+
+class MeetingAttachment(ModelMixin):
+    """
+    Files attached to a Fireflies meeting record.
+    Used when the transcript references a visual/document
+    that the extraction couldn't resolve from text alone.
+    """
+
+    meeting = models.ForeignKey(
+        FirefliesMeeting,
+        on_delete=models.CASCADE,
+        related_name="attachments",
+    )
+    file = models.FileField(upload_to="meeting_attachments/%Y/%m/")
+    file_name = models.CharField(max_length=255)
+    file_type = models.CharField(
+        max_length=100,
+        blank=True,
+        default="",
+        help_text="MIME type: image/png, application/pdf, etc.",
+    )
+    file_size = models.PositiveIntegerField(default=0, help_text="Size in bytes")
+    context_item_id = models.PositiveIntegerField(
+        null=True,
+        blank=True,
+        help_text="Optional link to the extraction item that needs visual context",
+    )
+    uploaded_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="meeting_attachments",
+    )
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    def __str__(self) -> str:
+        return f"MeetingAttachment({self.file_name}) meeting={self.meeting_id}"

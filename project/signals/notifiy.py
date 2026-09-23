@@ -57,19 +57,25 @@ def notify_on_project_status_change(instance):
         },
     }
     if role_messages := messages.get(instance.status, {}):
+        actor_id = instance.updated_by_id
         for role, message in role_messages.items():
+            if role == UserRoleChoices.CLIENT:
+                if not instance.client_id or instance.client_id == actor_id:
+                    continue
+                recipients = [instance.client]
+            else:
+                recipients = User.objects.filter(role=role)
+                if actor_id:
+                    recipients = recipients.exclude(pk=actor_id)
+                if not recipients.exists():
+                    continue
             notification = Notification.objects.create(
                 title=f"Status Update for {instance.code}",
                 message=message,
                 content_object=instance,
                 notification_type=NotificationTypeChoices.PROJECT_STATUS_UPDATED,
             )
-            if role == UserRoleChoices.CLIENT:
-                user = instance.client
-                notification.recipients.set([user])
-            else:
-                users = User.objects.filter(role=role)
-                notification.recipients.set(users)
+            notification.recipients.set(recipients)
 
 
 @receiver(post_save, sender=Project)

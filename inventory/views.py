@@ -13,27 +13,33 @@ from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rest_framework import decorators, parsers, response, status
 from rest_framework.decorators import action, api_view, permission_classes
-from rest_framework.exceptions import APIException
+from rest_framework.exceptions import ValidationError
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from urllib3 import util
 
+from app.utils.filters import client_company_audience_lookups
 from app.utils.pagination import (
     ProductVariantCursorPagination,
     StandardCursorPagination,
     StandardPagination,
 )
 from app.utils.views import BaseModelViewSet, ExportMixin
-from inventory.constants import shirt_size_order_case
+from inventory.constants import (
+    shirt_size_order_case,
+    shirt_size_order_whens,
+    shirt_size_stripped_name,
+)
 from inventory.filters import (
     FinishedProductFilterSet,
+    FinishedProductServiceFilterSet,
     InventoryLocationFilterSet,
     InventoryReservationFilterSet,
     ProductFilterSet,
     ProductVariantFilterSet,
-    StockMovementFilterSet,
+    ShopifyLocationFilterSet,
 )
 from inventory.integration.shopify import (
     fetch_product_for_inventory_item,
@@ -41,16 +47,21 @@ from inventory.integration.shopify import (
     list_shopify_locations,
     sync_product_with_variants,
 )
+from inventory.integration.shopify.services import ShopifyInventoryService
 from inventory.models import (
     FinishedProduct,
+    FinishedProductService,
     InventoryLocation,
     InventoryReservation,
     Location,
     Product,
-    StockMovement,
+    ShopifyLocation,
 )
+from inventory.permissions import FinishedProductServicePermission
 from inventory.serializers import (
     FinishedProductSerializer,
+    FinishedProductServiceSerializer,
+    IncomingReservationAcceptSerializer,
     InventoryLocationSerializer,
     InventoryReservationSerializer,
     ListFinishedProductSerializer,
@@ -60,8 +71,10 @@ from inventory.serializers import (
     ProductSerializer,
     ProductVariantOrderRowSerializer,
     ProductVariantSerializer,
-    StockMovementSerializer,
+    ShopifyLocationSerializer,
+    ShopifyLocationSyncSerializer,
 )
+from inventory.services import reservation as reservation_service
 from purchase_order.integrations.ssactivewear import (
     get_product_info_from_url as get_sns_product_info_from_url,
 )
@@ -110,7 +123,6 @@ class ProductViewSet(BaseModelViewSet):
         "variants__variants__sku",
     ]
     action_serializers = {
-        "cr_stock_movements": StockMovementSerializer,
         "list": ListProductSerializer,
         "list_mini": ListProductSerializer,
         "list_variants": ProductVariantSerializer,
@@ -721,20 +733,12 @@ class InventoryLocationViewSet(BaseModelViewSet):
         return Response(locations)
 
 
-class StockMovementViewSet(BaseModelViewSet):
-    serializer_class = StockMovementSerializer
-    queryset = StockMovement.objects.select_related(
-        "product", "product__parent", "staff"
-    ).all()
-    http_method_names = ["get", "post"]
-    filterset_class = StockMovementFilterSet
-
-
 class InventoryReservationViewSet(BaseModelViewSet):
-    """Read-only ledger of location-level holds (restock / CO) and PO incoming.
+    """Ledger of location-level holds (restock / CO) and PO incoming.
 
     Rows are created and closed by the reservation service as suggestions,
     customer orders, and purchase orders move through their lifecycles.
+    POST is limited to accept/reject of active incoming (PO) rows.
     """
 
     serializer_class = InventoryReservationSerializer
@@ -745,7 +749,7 @@ class InventoryReservationViewSet(BaseModelViewSet):
         "customer_order_item__order",
         "purchase_order_item__order",
     ).all()
-    http_method_names = ["get"]
+    http_method_names = ["get", "post", "patch"]  # post is only for accept/reject
     filterset_class = InventoryReservationFilterSet
     search_fields = [
         "product__name",
@@ -763,6 +767,90 @@ class InventoryReservationViewSet(BaseModelViewSet):
         "updated_at",
         "released_at",
     ]
+
+    def create(self, request, *args, **kwargs):
+        return self.http_method_not_allowed(request, *args, **kwargs)
+
+    @extend_schema(
+        request=IncomingReservationAcceptSerializer,
+        responses={200: InventoryReservationSerializer},
+        description=(
+            "Accept an active incoming (PO) reservation: add the quantity to "
+            "on-hand at the reserved location and mark it received on the PO line. "
+            "Omit quantity to accept the full remaining amount."
+        ),
+    )
+    @action(detail=True, methods=["post"], url_path="accept-incoming")
+    def accept_incoming(self, request, *args, **kwargs):
+        reservation = self.get_object()
+        serializer = IncomingReservationAcceptSerializer(data=request.data or {})
+        serializer.is_valid(raise_exception=True)
+        try:
+            reservation = reservation_service.accept_incoming(
+                reservation,
+                quantity=serializer.validated_data.get("quantity"),
+            )
+        except ValueError as exc:
+            raise ValidationError({"detail": str(exc)}) from exc
+        return Response(self.get_serializer(reservation).data)
+
+    @extend_schema(
+        request=None,
+        responses={200: InventoryReservationSerializer},
+        description=(
+            "Reject an active incoming (PO) reservation. Deactivates the row "
+            "without adding on-hand."
+        ),
+    )
+    @action(detail=True, methods=["post"], url_path="reject-incoming    ")
+    def reject_incoming(self, request, *args, **kwargs):
+        reservation = self.get_object()
+        try:
+            reservation = reservation_service.reject_incoming(reservation)
+        except ValueError as exc:
+            raise ValidationError({"detail": str(exc)}) from exc
+        return Response(self.get_serializer(reservation).data)
+
+
+def _own_company_q(user) -> Q:
+    return Q(company=user.company)
+
+
+class ShopifyLocationViewSet(BaseModelViewSet):
+    """Read-only mirror of Shopify locations; rows are maintained by the sync service."""
+
+    serializer_class = ShopifyLocationSerializer
+    queryset = ShopifyLocation.objects.select_related("company").filter(is_active=True)
+    http_method_names = ["get", "post"]  # post is only for the ``sync`` action
+    filterset_class = ShopifyLocationFilterSet
+    search_fields = ["name", "shopify_location_id", "company__name"]
+    ordering_fields = ["id", "name", "last_sync_at", "created_at", "updated_at"]
+    audience_lookups = {
+        UserRoleChoices.CLIENT: _own_company_q,
+        UserRoleChoices.COMPANY_ADMIN: _own_company_q,
+        UserRoleChoices.COMPANY_MANAGER: _own_company_q,
+    }
+
+    def create(self, request, *args, **kwargs):
+        return self.http_method_not_allowed(request, *args, **kwargs)
+
+    @extend_schema(
+        request=ShopifyLocationSyncSerializer,
+        responses={200: ShopifyLocationSerializer(many=True)},
+        description=(
+            "Pull locations from Shopify for a store and upsert them into "
+            "ShopifyLocation. Returns the synced rows for that store."
+        ),
+    )
+    @decorators.action(methods=["post"], detail=False, url_path="sync")
+    def sync(self, request, *args, **kwargs):
+        serializer = ShopifyLocationSyncSerializer(
+            data=request.data, context=self.get_serializer_context()
+        )
+        serializer.is_valid(raise_exception=True)
+        data = serializer.sync(validated_data=serializer.validated_data)
+        page = self.paginate_queryset(data)
+        return self.get_paginated_response(page)
 
 
 class ShopifyInventoryWebhookView(APIView):
@@ -840,21 +928,30 @@ class ShopifyInventoryWebhookView(APIView):
         return get_access_token(store_code)
 
 
-class FinishedProductViewSet(BaseModelViewSet, ExportMixin):
-    serializer_class = FinishedProductSerializer
-    queryset = FinishedProduct.objects.prefetch_related("inventory_locations").alias(
+def _alias_finished_product_ordering(qs):
+    return qs.alias(
         _name=Case(
             When(display_name=Value(""), then=F("name")),
             default=F("display_name"),
         ),
+    ).alias(
+        _sort_name=shirt_size_stripped_name("_name"),
+        size_rank=Case(
+            *shirt_size_order_whens("_name", match_suffix=True),
+            *shirt_size_order_whens("parent__name"),
+            default=Value(100),
+            output_field=IntegerField(),
+        ),
+    )
+
+
+class FinishedProductViewSet(BaseModelViewSet, ExportMixin):
+    serializer_class = FinishedProductSerializer
+    queryset = _alias_finished_product_ordering(
+        FinishedProduct.objects.prefetch_related("inventory_locations")
     )
     action_querysets = {
-        "list": FinishedProduct.objects.alias(
-            _name=Case(
-                When(display_name=Value(""), then=F("name")),
-                default=F("display_name"),
-            ),
-        ).only(
+        "list": _alias_finished_product_ordering(FinishedProduct.objects).only(
             "id",
             "name",
             "display_name",
@@ -877,17 +974,20 @@ class FinishedProductViewSet(BaseModelViewSet, ExportMixin):
     action_serializers = {
         "list": ListFinishedProductSerializer,
     }
-    ordering = ["_name"]
+    ordering = [
+        "_sort_name",
+        "size_rank",
+    ]
     filterset_class = FinishedProductFilterSet
     search_fields = [
-        "name",
+        "_name",
         "sku",
         "id",
-        "display_name",
         "additional_info__toast_product_identifier",
     ]
     ordering_fields = [
         "_name",
+        "_sort_name",
         "unit_cost",
         "unit_price",
         "created_at",
@@ -898,7 +998,7 @@ class FinishedProductViewSet(BaseModelViewSet, ExportMixin):
         "client",
     ]
     ordering_field_map = {
-        "name": "_name",
+        "name": "_sort_name",
         "client": "client__name",
         "company": "company__name",
     }
@@ -975,3 +1075,28 @@ class FinishedProductViewSet(BaseModelViewSet, ExportMixin):
             ],
             filename=f"Finished Products {timezone.now()}",
         )
+
+
+class FinishedProductServiceViewSet(BaseModelViewSet):
+    """Ordered vendor services attached to a finished product.
+
+    Staff manage the links; clients and company roles get read-only access to
+    services on their own products. Filtering by ``?product=123`` returns that
+    product's services in ``ordering`` sequence.
+    """
+
+    queryset = FinishedProductService.objects.select_related(
+        "product", "service", "service__vendor"
+    ).order_by("product_id", "ordering", "id")
+    serializer_class = FinishedProductServiceSerializer
+    filterset_class = FinishedProductServiceFilterSet
+    permission_classes = [IsAuthenticated, FinishedProductServicePermission]
+    search_fields = [
+        "product__name",
+        "product__sku",
+        "service__name",
+        "service__vendor__name",
+    ]
+    ordering = ["product_id", "ordering", "id"]
+    audience_lookups = client_company_audience_lookups("product__client")
+

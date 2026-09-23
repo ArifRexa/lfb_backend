@@ -127,6 +127,7 @@ class ProjectIntakeOverlayTests(TestCase):
             overlay = agent._client_portal_overlay()
             self.assertIn("CLIENT PORTAL SESSION", overlay)
             self.assertIn("Skip Phase 4 client association", overlay)
+            self.assertIn("Pickup vs ship-to", overlay)
         finally:
             reset_acting_user(token)
 

@@ -84,7 +84,6 @@ REPORT TYPES:
 - Procurement spend: use get_vendor_spend
 - Client orders: use get_client_co_history
 - Inventory: use get_inventory_status
-- Stock movements: use get_stock_movements
 
 COLUMNS:
 - Tasks: ID, Name, Project, Client, Due At, Assigned By, Assignee, Tracked Hours, Tracking Period, Invoice ID, Status, Created At, Updated At

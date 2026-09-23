@@ -5,8 +5,12 @@ URL configuration for integration app.
 from django.urls import path
 from rest_framework.routers import DefaultRouter
 from rest_framework.permissions import AllowAny
-from integration.views import SlackViewSet, GmailViewSet, FirefliesViewSet
-
+from integration.views import (
+    FirefliesViewSet,
+    GmailViewSet,
+    MeetingAttachmentViewSet,
+    SlackViewSet,
+)
 app_name = "integration"
 
 # Create router for ViewSets
@@ -225,11 +229,27 @@ fireflies_urlpatterns = [
         FirefliesViewSet.as_view({"post": "resolve_intake"}),
         name="fireflies-resolve-intake",
     ),
+    path(
+        "fireflies/meetings/<str:meeting_id>/prospect-opportunity/",
+        FirefliesViewSet.as_view({"post": "prospect_opportunity"}),
+        name="fireflies-prospect-opportunity",
+    ),
     # Reprocess
     path(
         "fireflies/meetings/<str:meeting_id>/reprocess",
         FirefliesViewSet.as_view({"post": "reprocess_meeting"}),
         name="fireflies-reprocess",
+    ),
+    # Meeting attachments (visual/document context for extraction review)
+    path(
+        "fireflies/meetings/<str:meeting_id>/attachments/",
+        MeetingAttachmentViewSet.as_view({"get": "list", "post": "create"}),
+        name="fireflies-meeting-attachments",
+    ),
+    path(
+        "fireflies/meetings/<str:meeting_id>/attachments/<int:pk>/",
+        MeetingAttachmentViewSet.as_view({"delete": "destroy"}),
+        name="fireflies-meeting-attachment-detail",
     ),
 ]
 

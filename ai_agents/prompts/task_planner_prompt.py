@@ -86,6 +86,14 @@ If unsure who owns a step, leave role unset — better than a wrong default.
 
 ---
 
+**Estimates (required on every task in `set_task_plan_tasks`):**
+- Set `task_type` (production, design, photography, video_edit, warehouse, social_post, system).
+- Set `complexity` (simple, medium, complex) using the same rules as complexity assessment above.
+- Set `estimated_hours` as a realistic number (use vault/SOP context; typical design-medium might be ~8h before calibration).
+- These values are committed to the real Task when the user approves each `commit_next_draft_task` — they are shown on the swimlane.
+
+---
+
 **Tool reference:**
 - `prepare_task_plan(project_id, session_id)` — call ONCE at start. Returns draft_id + context.
 - `vault_search(query, limit)` / `vault_read_note(path)` — research grounding.
@@ -93,6 +101,11 @@ If unsure who owns a step, leave role unset — better than a wrong default.
 - `commit_next_draft_task(draft_id=N)` — HITL per task. **Pass ONLY `draft_id`** (and optionally `draft_task_id` if you need to target a specific one). The form is server-pre-filled — you do NOT pass name/description/etc. Loop until `all_done=True`.
 - `skip_draft_task(draft_id=N)` — HITL skip. Same pattern: pass only `draft_id`.
 - `get_task_plan_status(draft_id)` — re-orient if you lose track.
+
+---
+
+**Learned preferences (A12):**
+When `prepare_task_plan` returns a non-empty `plan_learning_context`, read it before writing the plan and honor PM patterns from prior tutorial feedback (ordering, assignees, estimates).
 
 ---
 

@@ -22,10 +22,10 @@ from project.constants import (
 )
 from project.models import Project, ProjectProposal, Task, TaskAsset
 from project.models.catalog import DecorationMethod, MerchItem, WorkType
-from project.models.project import ProjectAdditionalFee
+from project.models.project import ProjectAdditionalFee, ProjectStage, ProjectStageTemplate
 from project.models.task import Section, TimeTracker
 from project.task_vertical import VERTICAL_FILTER_CHOICES
-from user.models import UserRoleChoices
+from user.models import User, UserRoleChoices
 
 
 class ProjectFilterSet(BaseModelFilterSet):
@@ -43,6 +43,7 @@ class ProjectFilterSet(BaseModelFilterSet):
         method="filter_by_status", choices=ProjectStatusChoices.choices
     )
     client = filters.BaseCSVFilter(field_name="client", lookup_expr="in")
+    company = filters.NumberFilter(field_name="client__company_id")
 
     def filter_proposal_status(self, queryset, name, value):
         return queryset.filter(proposal__status=value)
@@ -123,6 +124,7 @@ class ProjectFilterSet(BaseModelFilterSet):
         fields = [
             "status",
             "client",
+            "company",
             "exclude_pending",
             # "approaching_billing",
         ]
@@ -426,10 +428,11 @@ class TaskAssetFilterSet(BaseModelFilterSet):
 
 class ProjectProposalFilterSet(BaseModelFilterSet):
     is_action_required = filters.BooleanFilter(method="filter_is_action_required")
+    company = filters.NumberFilter(field_name="project__client__company_id")
 
     class Meta:
         model = ProjectProposal
-        fields = ["project"]
+        fields = ["project", "company"]
 
     def filter_is_action_required(self, queryset, name, value):
         """
@@ -488,6 +491,18 @@ class AdditionalFeeFilterSet(BaseModelFilterSet):
         fields = ["project"]
 
 
+class ProjectStageFilterSet(BaseModelFilterSet):
+    class Meta:
+        model = ProjectStage
+        fields = ["project", "is_shown"]
+
+
+class ProjectStageTemplateFilterSet(BaseModelFilterSet):
+    class Meta:
+        model = ProjectStageTemplate
+        fields = ["work_type"]
+
+
 class TimeTrackerFilterSet(BaseModelFilterSet):
     class Meta:
         model = TimeTracker
@@ -504,16 +519,12 @@ class BillableTaskReportFilterSet(BaseModelFilterSet):
     client = filters.NumberFilter(field_name="project__client")
 
     is_timer_billable = filters.BooleanFilter(field_name="is_timer_billable")
-    timer_date_range = filters.DateFromToRangeFilter(method="filter_timer_date_range")
+
+    tracking_period = filters.DateFromToRangeFilter(method="filter_tracking_period")
+    timer_date_range = filters.DateFromToRangeFilter(method="filter_tracking_period")
     cumulative_hours = FloatRangeFilter(field_name="cumulative_hours")
 
-    def filter_timer_date_range(self, queryset, name, value):
-        if not value:
-            return queryset
-        if value.start is not None:
-            queryset = queryset.filter(max_timer_date__gte=value.start)
-        if value.stop is not None:
-            queryset = queryset.filter(min_timer_date__lte=value.stop)
+    def filter_tracking_period(self, queryset, name, value):
         return queryset
 
     class Meta:
@@ -530,3 +541,12 @@ class BillableTaskReportFilterSet(BaseModelFilterSet):
             "cumulative_hours",
             "client",
         ]
+
+
+class WorkloadFilterSet(BaseModelFilterSet):
+    role = filters.CharFilter(field_name="role", lookup_expr="exact")
+    user_ids = filters.BaseCSVFilter(field_name="id", lookup_expr="in")
+
+    class Meta:
+        model = User
+        fields = ["role", "user_ids"]

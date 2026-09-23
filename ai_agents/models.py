@@ -4,10 +4,14 @@ AI Agents Models
 Database models for storing AI chatbot conversations and sessions.
 """
 
+from decimal import Decimal
+
 from django.contrib.contenttypes.fields import GenericForeignKey
 from django.contrib.contenttypes.models import ContentType
 from django.db import models
 from app.utils.mixins.models import ModelMixin
+from ai_agents.constants import ActionTypeChoices
+from project.constants import TaskComplexityChoices, TaskTypeChoices
 from project.models import Project
 
 
@@ -475,10 +479,15 @@ class WorkflowDraft(ModelMixin):
 
     Tracks workflow state across steps so workflows can be resumed if
     the user disconnects or switches sessions.
+
+    Throttle — soft thumbs-up lifecycle:
+      in_progress → pm_approved → owner_committed
     """
 
     class Status(models.TextChoices):
         IN_PROGRESS = "in_progress", "In Progress"
+        PM_APPROVED = "pm_approved", "PM Approved"
+        OWNER_COMMITTED = "owner_committed", "Owner Committed"
         COMPLETED = "completed", "Completed"
         ABANDONED = "abandoned", "Abandoned"
 
@@ -529,7 +538,7 @@ class WorkflowDraft(ModelMixin):
     )
 
     status = models.CharField(
-        max_length=20,
+        max_length=32,
         choices=Status.choices,
         default=Status.IN_PROGRESS,
     )
@@ -554,6 +563,34 @@ class WorkflowDraft(ModelMixin):
         null=True,
         blank=True,
         help_text="ID of the locked entity",
+    )
+
+    # Soft thumbs-up audit - Throttle
+    pm_approved_by = models.ForeignKey(
+        "user.User",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="pm_approved_workflow_drafts",
+        help_text="PM who soft-approved this draft plan",
+    )
+    pm_approved_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="When the PM soft-approved this draft",
+    )
+    owner_committed_by = models.ForeignKey(
+        "user.User",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="owner_committed_workflow_drafts",
+        help_text="Owner who committed the draft into real Tasks",
+    )
+    owner_committed_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="When the draft was committed into real Tasks",
     )
 
     class Meta:
@@ -1137,6 +1174,40 @@ class ActionItemBadge(Badge):
         help_text="Auto-dismiss after this datetime (default: created_at + 5 days)",
     )
 
+    # Throttle Iteration 2
+    action_type = models.CharField(
+        max_length=32,
+        choices=ActionTypeChoices.choices,
+        blank=True,
+        default="",
+        help_text="Classified action type from Fireflies / email extraction",
+    )
+    extracted_estimated_hours = models.DecimalField(
+        max_digits=8,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        help_text="Hours suggested by extraction; carried into Task on accept()",
+    )
+    extracted_task_type = models.CharField(
+        max_length=32,
+        blank=True,
+        default="",
+        help_text="Suggested task_type from extraction (TaskTypeChoices value)",
+    )
+    extracted_deadline = models.DateField(
+        null=True,
+        blank=True,
+        help_text="Suggested deadline from extraction",
+    )
+    needs_visual_context = models.BooleanField(
+        default=False,
+        help_text=(
+            "True when extraction references visuals (slides, mockups) "
+            "that cannot be resolved from transcript text alone."
+        ),
+    )
+
     class Meta:
         indexes = [
             models.Index(fields=["source", "action_status"]),
@@ -1156,23 +1227,13 @@ class ActionItemBadge(Badge):
         return self.expires_at and timezone.now() >= self.expires_at
 
     def accept(self, creator=None):
-        import time
-        from django.utils import timezone
         from project.models import Task
 
-        project = None
-        if self.source_meeting:
-            project = self.source_meeting.project
-        elif self.source_email:
-            project = self.source_email.project
         task = Task.objects.create(
-            project=project,
-            name=self.title or self.description[:255],
-            description=self.description,
-            assignee=self.owner,
-            priority=self._map_priority(),
-            is_ai_generated=True,
-            created_by=creator,
+            **self._build_task_create_kwargs(
+                assignee=self.owner,
+                creator=creator,
+            )
         )
         self.created_task = task
         self.action_status = "accepted"
@@ -1182,26 +1243,21 @@ class ActionItemBadge(Badge):
         return task
 
     def delegate(self, delegate_to_user):
-        from django.utils import timezone
         from project.models import Task
 
-        project = None
-        if self.source_meeting:
-            project = self.source_meeting.project
-        elif self.source_email:
-            project = self.source_email.project
         task = Task.objects.create(
-            project=project,
-            name=self.title or self.description[:255],
-            description=self.description,
-            assignee=delegate_to_user,
-            priority=self._map_priority(),
-            is_ai_generated=True,
+            **self._build_task_create_kwargs(
+                assignee=delegate_to_user,
+                creator=None,
+            )
         )
         self.created_task = task
         self.delegated_to = delegate_to_user
         self.action_status = "delegated"
-        self.resolve(method="bravo", note=f"Task #{task.id} created, assigned to {delegate_to_user}")
+        self.resolve(
+            method="bravo",
+            note=f"Task #{task.id} created, assigned to {delegate_to_user}",
+        )
         self.save(update_fields=["created_task", "delegated_to", "action_status"])
         self._record_learning_feedback(accepted=True)
         return task
@@ -1225,6 +1281,60 @@ class ActionItemBadge(Badge):
         mapping = {"high": 1, "medium": 3, "low": 5}
         return mapping.get(self.priority, 3)
 
+    def _build_task_create_kwargs(self, *, assignee, creator=None) -> dict:
+        from decimal import Decimal
+
+        from ai_agents.constants import ActionTypeChoices
+        from project.constants import TaskComplexityChoices, TaskTypeChoices
+
+        project = None
+        if self.source_meeting:
+            project = self.source_meeting.project
+        elif self.source_email:
+            project = self.source_email.project
+
+        kwargs = {
+            "project": project,
+            "name": self.title or self.description[:255],
+            "description": self.description,
+            "assignee": assignee,
+            "priority": self._map_priority(),
+            "is_ai_generated": True,
+        }
+        if creator is not None:
+            kwargs["created_by"] = creator
+
+        is_revision = self.action_type == ActionTypeChoices.REVISION_REQUEST
+        if is_revision and self.linked_task_id:
+            linked = self.linked_task
+            kwargs["parent"] = linked
+            kwargs["project"] = linked.project
+            kwargs["complexity"] = TaskComplexityChoices.SIMPLE
+            kwargs["estimated_hours"] = Decimal("1.0")
+            if self.extracted_estimated_hours is not None:
+                kwargs["estimated_hours"] = self.extracted_estimated_hours
+        else:
+            if self.extracted_task_type:
+                tt = self.extracted_task_type
+                if tt in TaskTypeChoices.values:
+                    kwargs["task_type"] = tt
+            if self.extracted_estimated_hours is not None:
+                kwargs["estimated_hours"] = self.extracted_estimated_hours
+            if self.extracted_deadline:
+                from datetime import datetime
+
+                from django.utils import timezone as tz
+
+                due = datetime.combine(
+                    self.extracted_deadline,
+                    datetime.max.time().replace(microsecond=0),
+                )
+                if tz.is_naive(due):
+                    due = tz.make_aware(due)
+                kwargs["due_at"] = due
+
+        return kwargs
+
     def _record_learning_feedback(self, accepted: bool):
         try:
             from integration.services.learning import RoutingLearningService
@@ -1234,6 +1344,131 @@ class ActionItemBadge(Badge):
             logging.getLogger(__name__).exception(
                 "Learning feedback failed for badge %s", self.pk
             )
+
+# Throttle Iteration 2
+class EstimationBaseline(ModelMixin):
+    """
+    Calibrated average hours by (task_type, complexity) from TimeTracker history.
+    """
+
+    task_type = models.CharField(
+        max_length=32,
+        choices=TaskTypeChoices.choices,
+    )
+    complexity = models.CharField(
+        max_length=16,
+        choices=TaskComplexityChoices.choices,
+    )
+    average_hours = models.DecimalField(max_digits=8, decimal_places=2)
+    median_hours = models.DecimalField(max_digits=8, decimal_places=2)
+    sample_count = models.PositiveIntegerField()
+    p75_hours = models.DecimalField(
+        max_digits=8,
+        decimal_places=2,
+        null=True,
+        blank=True,
+    )
+    last_calibrated_at = models.DateTimeField()
+
+    class Meta:
+        verbose_name = "Estimation Baseline"
+        verbose_name_plural = "Estimation Baselines"
+        unique_together = [("task_type", "complexity")]
+        ordering = ["task_type", "complexity"]
+
+    def __str__(self):
+        return (
+            f"{self.task_type}/{self.complexity}: "
+            f"avg={self.average_hours}h (n={self.sample_count})"
+        )
+
+
+class EstimationSignal(ModelMixin):
+    """Throttle A8 — learned multipliers (Phase 3)."""
+
+    class SignalType(models.TextChoices):
+        PERSON_VELOCITY = "person_velocity", "Per-Person Velocity"
+        CLIENT_MULTIPLIER = "client_multiplier", "Client Complexity"
+        REVISION_PROBABILITY = "revision_probability", "Revision Probability"
+
+    signal_type = models.CharField(max_length=32, choices=SignalType.choices)
+    task_type = models.CharField(
+        max_length=32,
+        choices=TaskTypeChoices.choices,
+        null=True,
+        blank=True,
+    )
+    complexity = models.CharField(
+        max_length=16,
+        choices=TaskComplexityChoices.choices,
+        null=True,
+        blank=True,
+    )
+    user_id = models.IntegerField(null=True, blank=True)
+    client_id = models.IntegerField(null=True, blank=True)
+    multiplier = models.DecimalField(max_digits=5, decimal_places=3, default=Decimal("1.000"))
+    sample_count = models.PositiveIntegerField(default=0)
+    last_computed_at = models.DateTimeField()
+
+    class Meta:
+        verbose_name = "Estimation Signal"
+        verbose_name_plural = "Estimation Signals"
+        unique_together = [
+            ("signal_type", "task_type", "complexity", "user_id", "client_id"),
+        ]
+        ordering = ["signal_type", "task_type", "complexity"]
+
+    def __str__(self):
+        return (
+            f"{self.signal_type} {self.task_type}/{self.complexity} "
+            f"m={self.multiplier} n={self.sample_count}"
+        )
+
+
+class TaskPlanLearningSnapshot(ModelMixin):
+    """Throttle A12 — periodic aggregate of TaskPlanFeedback by project_type."""
+
+    project_type = models.CharField(max_length=50, unique=True, db_index=True)
+    feedback_count = models.PositiveIntegerField(default=0)
+    actions = models.JSONField(default=dict, blank=True)
+    sample_reasons = models.JSONField(default=list, blank=True)
+    aggregated_at = models.DateTimeField()
+
+    class Meta:
+        verbose_name = "Task Plan Learning Snapshot"
+        verbose_name_plural = "Task Plan Learning Snapshots"
+        ordering = ["project_type"]
+
+    def __str__(self) -> str:
+        return f"PlanLearning {self.project_type} n={self.feedback_count}"
+
+
+class UtilizationAlertState(ModelMixin):
+    """
+    B11 fire-once state: tracks whether a user is currently above a utilisation threshold.
+    """
+
+    user = models.ForeignKey(
+        "user.User",
+        on_delete=models.CASCADE,
+        related_name="utilization_alert_states",
+    )
+    threshold_key = models.CharField(
+        max_length=16,
+        help_text="Threshold band key, e.g. '85' or '100'.",
+    )
+    is_above = models.BooleanField(
+        default=False,
+        help_text="True while utilisation remains at/above this threshold band.",
+    )
+
+    class Meta:
+        verbose_name = "Utilization Alert State"
+        verbose_name_plural = "Utilization Alert States"
+        unique_together = [("user", "threshold_key")]
+
+    def __str__(self):
+        return f"{self.user_id} @ {self.threshold_key}: above={self.is_above}"
 
 
 # ---------------------------------------------------------------------------

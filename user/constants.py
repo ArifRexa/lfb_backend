@@ -69,3 +69,9 @@ class AccessHaltReasonChoices(TextChoices):
 class ValueTypeChoices(TextChoices):
     PERCENTAGE = "percentage", "Percentage"
     AMOUNT = "amount", "Fixed Amount"
+
+
+class ClientTypeChoices(TextChoices):
+    ALL = "all", "All"
+    MERCHANDISE = "merchandise", "Merchandise"
+    DESIGN = "design", "Design"

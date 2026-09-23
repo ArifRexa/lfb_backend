@@ -64,5 +64,9 @@ def get_michael_user() -> User | None:
     return get_specific_user("michael@wearelfb.com")
 
 
+def get_will_user() -> User | None:
+    return get_specific_user("will@wearelfb.com")
+
+
 def get_caroline_user() -> User | None:
     return get_specific_user("caroline@wearelfb.com")

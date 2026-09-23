@@ -1470,3 +1470,83 @@ def run_warehouse_burnout_scan_task(self):
         result["auto_resolved"],
     )
     return result
+
+
+@shared_task(
+    name="ai_agents.calibrate_estimation_model",
+    bind=True,
+    max_retries=2,
+    default_retry_delay=300,
+)
+def calibrate_estimation_model_task(self):
+    """Throttle A4: weekly EstimationBaseline calibration from TimeTracker history."""
+    from ai_agents.services.estimation_calibration import calibrate_estimation_model
+
+    result = calibrate_estimation_model()
+    logger.info(
+        "Estimation calibration — upserted=%s removed=%s groups=%s",
+        result["upserted"],
+        result["removed"],
+        result["groups"],
+    )
+    return result
+
+
+@shared_task(
+    name="ai_agents.compute_estimation_signals",
+    bind=True,
+    max_retries=2,
+    default_retry_delay=300,
+)
+def compute_estimation_signals_task(self):
+    """Throttle A8: weekly EstimationSignal computation."""
+    from ai_agents.services.estimation_signals import compute_estimation_signals
+
+    result = compute_estimation_signals()
+    logger.info(
+        "Estimation signals — upserted=%s removed=%s person=%s client=%s revision=%s",
+        result["upserted"],
+        result["removed"],
+        result["person_groups"],
+        result["client_groups"],
+        result["revision_groups"],
+    )
+    return result
+
+
+@shared_task(
+    name="ai_agents.aggregate_task_plan_feedback",
+    bind=True,
+    max_retries=2,
+    default_retry_delay=300,
+)
+def aggregate_task_plan_feedback_task(self):
+    """Throttle A12: weekly TaskPlanFeedback aggregation by project_type."""
+    from ai_agents.services.task_plan_learning import persist_learning_snapshots
+
+    result = persist_learning_snapshots()
+    logger.info(
+        "Task plan learning snapshots — upserted=%s removed=%s",
+        result["upserted"],
+        result["removed"],
+    )
+    return result
+
+
+@shared_task(
+    name="ai_agents.run_utilization_overload_scan",
+    bind=True,
+    max_retries=2,
+    default_retry_delay=300,
+)
+def run_utilization_overload_scan_task(self):
+    """Throttle B11: utilization threshold badges for owner (85% / 100%)."""
+    from ai_agents.services.utilization_alerts import run_utilization_overload_scan
+
+    result = run_utilization_overload_scan()
+    logger.info(
+        "Utilization overload scan — heavy=%s overloaded=%s",
+        result.get("heavy_created", 0),
+        result.get("overloaded_created", 0),
+    )
+    return result

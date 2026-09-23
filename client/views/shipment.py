@@ -1,21 +1,36 @@
 import json
 import logging
 import os
+from itertools import groupby
 
 import requests
-from django.db.models import Prefetch
+from django.db.models import (
+    CharField,
+    F,
+    Q,
+    Value,
+)
+from django.db.models.fields.json import KeyTextTransform
+from django.db.models.functions import (
+    Coalesce,
+    NullIf,
+)
 from django.utils import timezone
+from django.utils.dateparse import parse_date
 from django.utils.decorators import method_decorator
+from django.utils.timezone import now
 from django.views.decorators.cache import cache_page
 from environs import Env
-from rest_framework import decorators
+from rest_framework import decorators, viewsets
 from rest_framework.response import Response
 
 from app.utils.filters import client_company_audience_lookups
 from app.utils.pagination import DummyPagination
 from app.utils.views import BaseModelViewSet, ExportMixin
 from client.constants import ShipmentStatusChoices
-from client.filters import ShipmentFilterSet
+from client.filters import (
+    ShipmentFilterSet,
+)
 from client.integrations.shipstation import (
     ShipstationWebhook,
     create_or_update_shipstation_order_for_shipment,
@@ -24,7 +39,7 @@ from client.integrations.shipstation import (
     list_shipstation_stores,
     update_shipstation_shipment,
 )
-from client.models import Shipment, ShipmentItem
+from client.models import Shipment
 from client.serializers import ShipmentSerializer
 from client.serializers.shipment import ListShipmentSerializer
 from user.models import Address
@@ -53,23 +68,17 @@ def get_shipstation_address_validation_url() -> str:
 
 class ShipmentViewSet(BaseModelViewSet, ExportMixin):
     serializer_class = ShipmentSerializer
+
     ordering = ["-created_at"]
     queryset = (
-        Shipment.objects.select_related(
+        Shipment.objects.with_items()
+        .select_related(
             "order",
             # "task",
             # "task__project",
             "ship_from_address",
             "ship_to_address",
             "return_to_address",
-        )
-        .prefetch_related(
-            Prefetch(
-                "items",
-                queryset=ShipmentItem.objects.select_related("product").order_by(
-                    "product__display_name", "quantity"
-                ),
-            )
         )
         .all()
     )
@@ -415,3 +424,240 @@ class ShipmentViewSet(BaseModelViewSet, ExportMixin):
     def list_shipstation_stores(self, request, *args, **kwargs):
         response = list_shipstation_stores()
         return self.get_paginated_response(response)
+
+
+class ShippingReportViewSet(viewsets.GenericViewSet, ExportMixin):
+    def get_queryset(self):
+        request = self.request
+        qs = Shipment.objects.annotate(
+            deviation=F("shipping_amount_override") - F("shipping_amount"),
+            recipient=Coalesce(
+                NullIf(KeyTextTransform("name", "end_customer_address"), Value("")),
+                F("ship_to_address__name"),
+                output_field=CharField(),
+            ),
+        ).all()
+
+        search = request.query_params.get("search", "").strip()
+        from_date = parse_date(request.query_params.get("from_date", ""))
+        to_date = parse_date(request.query_params.get("to_date", ""))
+
+        q = Q()
+
+        if client_id := request.query_params.get("client"):
+            q &= Q(client_id=client_id)
+
+        if order_id := request.query_params.get("order"):
+            q &= Q(order_id=order_id)
+
+        if status := request.query_params.get("status"):
+            q &= Q(status=status)
+
+        if ship_via := request.query_params.get("ship_via"):
+            q &= Q(ship_via__icontains=ship_via)
+
+        if from_date:
+            q &= Q(created_at__date__gte=from_date)
+
+        if to_date:
+            q &= Q(created_at__date__lte=to_date)
+
+        if search:
+            qs = qs.filter(
+                Q(tracking_number__icontains=search)
+                | Q(shipstation_shipment_id__icontains=search)
+                | Q(recipient__icontains=search)
+                | Q(order__code__icontains=search)
+                | Q(client__name__icontains=search)
+                | Q(service__icontains=search)
+            )
+
+        return qs.filter(q)
+
+    SHIPMENT_REPORT_VALUE_FIELDS = [
+        "id",
+        "tracking_number",
+        "shipstation_shipment_id",
+        "tracking_url",
+        "status",
+        "status_description",
+        "client_id",
+        "client__name",
+        "order__code",
+        "recipient",
+        "ship_via",
+        "service",
+        "zone",
+        "total_weight",
+        "amount",
+        "subtotal",
+        "shipping_amount",
+        "shipping_amount_override",
+        "tax_amount",
+        "deviation",
+        "created_at",
+        "placed_at",
+        "delivered_at",
+    ]
+    SHIPMENT_REPORT_EXPORT_COLUMNS = [
+        "id",
+        "shipstation_shipment_id",
+        "tracking_number",
+        "tracking_url",
+        "status",
+        "status_description",
+        "client_id",
+        "client__name",
+        "order__code",
+        "recipient",
+        "ship_via",
+        "service",
+        "zone",
+        "total_weight",
+        "subtotal",
+        "tax_amount",
+        "shipping_amount",
+        "shipping_amount_override",
+        "deviation",
+        "amount",
+        "placed_at",
+        "delivered_at",
+        "created_at",
+    ]
+    SHIPMENT_REPORT_RENAME_COLUMNS = {
+        "id": "Shipment ID",
+        "shipstation_shipment_id": "ShipStation Shipment ID",
+        "tracking_number": "Tracking Number",
+        "tracking_url": "Tracking URL",
+        "status": "Status",
+        "status_description": "Status Description",
+        "client_id": "Client ID",
+        "client__name": "Client Name",
+        "order_id": "Order ID",
+        "order__code": "Order Code",
+        "recipient": "Recipient",
+        "ship_via": "Ship Via",
+        "service": "Service",
+        "zone": "Zone",
+        "total_weight": "Total Weight",
+        "amount": "Total Amount",
+        "subtotal": "Subtotal",
+        "tax_amount": "Tax Amount",
+        "shipping_amount": "Shipping Amount",
+        "shipping_amount_override": "Shipping Amount Override",
+        "deviation": "Deviation",
+        "created_at": "Created At",
+        "placed_at": "Placed At",
+        "delivered_at": "Delivered At",
+    }
+    SHIPMENT_REPORT_CURRENCY_COLUMNS = [
+        "subtotal",
+        "tax_amount",
+        "shipping_amount",
+        "shipping_amount_override",
+        "deviation",
+        "amount",
+    ]
+    SHIPMENT_REPORT_SUM_AGGREGATIONS = {
+        "total_weight": "sum",
+        "subtotal": "sum",
+        "tax_amount": "sum",
+        "shipping_amount": "sum",
+        "shipping_amount_override": "sum",
+        "deviation": "sum",
+        "amount": "sum",
+    }
+
+    @staticmethod
+    def _sum_shipment_report_totals(rows):
+        totals = {}
+        for field in ShippingReportViewSet.SHIPMENT_REPORT_SUM_AGGREGATIONS:
+            values = [row.get(field) for row in rows if row.get(field) is not None]
+            totals[field] = sum(values) if values else None
+        return totals
+
+    def _shipment_report_values_qs(self):
+        return self.get_queryset().values(*self.SHIPMENT_REPORT_VALUE_FIELDS)
+
+    @decorators.action(methods=["get"], detail=False, url_path="reports/shipments")
+    def get_shipstation_shipments(self, request):
+        qs = list(self._shipment_report_values_qs())
+        return Response(qs)
+
+    @decorators.action(
+        methods=["get"],
+        detail=False,
+        url_path="reports/shipments/export/xlsx",
+    )
+    def export_shipstation_shipments(self, request):
+        qs = self._shipment_report_values_qs()
+        return ExportMixin.export_xlsx(
+            self,
+            request=request,
+            queryset=qs,
+            columns=self.SHIPMENT_REPORT_EXPORT_COLUMNS,
+            rename_columns=self.SHIPMENT_REPORT_RENAME_COLUMNS,
+            ordered_column=self.SHIPMENT_REPORT_EXPORT_COLUMNS,
+            currency_columns=self.SHIPMENT_REPORT_CURRENCY_COLUMNS,
+            summary_aggregations=self.SHIPMENT_REPORT_SUM_AGGREGATIONS,
+            summary_label="Total",
+            summary_label_column="id",
+            filename=f"Shipment Report {now().date()}",
+        )
+
+    @decorators.action(
+        methods=["get"],
+        detail=False,
+        url_path="reports/shipments/by-client",
+    )
+    def get_shipstation_shipments_by_client(self, request):
+        rows = list(self._shipment_report_values_qs().order_by("client__name", "id"))
+        results = []
+        for key, group in groupby(
+            rows, key=lambda row: (row.get("client_id"), row.get("client__name"))
+        ):
+            shipments = list(group)
+            client_id, client_name = key
+            results.append(
+                {
+                    "client_id": client_id,
+                    "client_name": client_name,
+                    "shipments": shipments,
+                    "totals": self._sum_shipment_report_totals(shipments),
+                }
+            )
+        return Response(
+            {
+                "results": results,
+                "totals": self._sum_shipment_report_totals(rows),
+            }
+        )
+
+    @decorators.action(
+        methods=["get"],
+        detail=False,
+        url_path="reports/shipments/by-client/export/xlsx",
+    )
+    def export_shipstation_shipments_by_client(self, request):
+        qs = self._shipment_report_values_qs().order_by("client__name", "id")
+        body_columns = [
+            col
+            for col in self.SHIPMENT_REPORT_EXPORT_COLUMNS
+            if col not in ("client_id", "client__name")
+        ]
+        return ExportMixin.export_xlsx_sectioned(
+            self,
+            request=request,
+            queryset=qs,
+            columns=body_columns,
+            rename_columns=self.SHIPMENT_REPORT_RENAME_COLUMNS,
+            ordered_column=body_columns,
+            currency_columns=self.SHIPMENT_REPORT_CURRENCY_COLUMNS,
+            group_by_column="client__name",
+            group_summary_aggregations=self.SHIPMENT_REPORT_SUM_AGGREGATIONS,
+            summary_aggregations=self.SHIPMENT_REPORT_SUM_AGGREGATIONS,
+            title="Shipment Report",
+            from_date=parse_date(request.query_params.get("from_date", "")),
+            to_date=parse_date(request.query_params.get("to_date", "")),
+            filename=f"Shipment Report by Client {now().date()}",
+        )

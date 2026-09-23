@@ -142,7 +142,7 @@ class ConfirmReceiptResponse(BaseModel):
     success: bool
     message: str
     updated_order_items: List[UpdatedOrderItem] = Field(default_factory=list)
-    stock_movements_created: int = Field(default=0)
+    locations_updated: int = Field(default=0)
     purchase_order_fully_received: bool = Field(default=False)
 
 

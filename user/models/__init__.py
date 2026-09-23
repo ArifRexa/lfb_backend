@@ -15,6 +15,7 @@ from app.utils.mixins.models import ModelMixin
 from client.constants import ClientBillingTypeChoices, ClientRevenueTypeChoices
 from user.constants import (
     AccessHaltReasonChoices,
+    ClientTypeChoices,
     DashboardRoleChoices,
     UserRoleChoices,
     ValueTypeChoices,
@@ -192,6 +193,33 @@ class User(ModelMixin, AbstractBaseUser, PermissionsMixin):
         help_text="Additional user information, including Toast store identifier",
         blank=True,
         null=True,
+    )
+
+    client_type = models.CharField(
+        max_length=20,
+        choices=ClientTypeChoices.choices,
+        default=ClientTypeChoices.ALL,
+    )
+
+    # Throttle / workload capacity fields
+    weekly_capacity_hours = models.DecimalField(
+        max_digits=5,
+        decimal_places=1,
+        null=True,
+        blank=True,
+        default=32.0,
+        help_text="Productive hours per week (excludes meetings/admin). Default 32h.",
+    )
+    non_scout_weekly_hours = models.DecimalField(
+        max_digits=5,
+        decimal_places=1,
+        null=True,
+        blank=True,
+        default=0,
+        help_text=(
+            "Hours/week of work not tracked in Scout."
+            "Effective capacity = weekly_capacity_hours − non_scout_weekly_hours."
+        ),
     )
 
     EMAIL_FIELD = "email"

@@ -1,9 +1,7 @@
 from __future__ import annotations
 
 import logging
-import warnings
-from collections import defaultdict
-from typing import Collection, Iterable
+from typing import Iterable
 
 from django.contrib.postgres.fields import ArrayField
 from django.db import models, transaction
@@ -21,17 +19,14 @@ from django.db.models import (
 )
 from django.db.models.functions import Coalesce
 from django.db.transaction import atomic
-from django.utils import timezone
 from pydantic import ValidationError as PydanticValidationError
 from rest_framework.exceptions import ValidationError
 
 from app.utils.fields import SchemaField
 from app.utils.mixins.models import ModelManager, ModelMixin, ModelQuerySet
 from inventory.constants import (
-    MovementTypeChoices,
     ReservationKindChoices,
     ReservationStatusChoices,
-    SourceChoices,
     VariantTypeChoices,
 )
 from inventory.integration.shopify import (
@@ -40,9 +35,9 @@ from inventory.integration.shopify import (
     ensure_webhooks,
     get_access_token,
     iter_products,
-    set_inventory_quantities,
     sync_product_with_variants,
 )
+from inventory.models.warehouse import Location, ShopifyLocation
 from inventory.schemas import (
     DynamicQtyPriceSchema,
     InventoryLocationShopifyIntegrationSchema,
@@ -56,6 +51,11 @@ from user.constants import UserRoleChoices
 from user.models import ClientUser, User
 
 logger = logging.getLogger(__name__)
+
+__all__ = [
+    "Location",
+    "ShopifyLocation",
+]
 
 SHOPIFY_INTEGRATION_SCHEMA = {
     "type": "object",
@@ -186,53 +186,29 @@ class ProductModelManager(ModelManager):
     def with_parent_list_annotations(self):
         return self.get_queryset().with_parent_list_annotations()
 
-    # def bulk_create(self, objs: Iterable[Product], *args, **kwargs) -> list:
-    #     to_create_stock_movements = []
-    #     for obj in objs:
-    #         if stock_movement := obj.build_stock_movement():
-    #             to_create_stock_movements.append(stock_movement)
-    #     products = super().bulk_create(objs, *args, **kwargs)
-    #     StockMovement.objects.bulk_create(to_create_stock_movements)
-    #     return products
-
-
-class StockMovementManager(ModelManager):
-    @atomic
-    def bulk_create(self, objs: Iterable[StockMovement], *args, **kwargs) -> list:
-        to_create_inventory_changes = []
-        to_update_inventory_changes = []
-        to_update_products = []
-        for obj in objs:
-            obj.clean()
-            obj.product.quantity = obj.quantity_after
-            to_update_products.append(obj.product)
-            (
-                to_create_inventory_changes,
-                to_update_inventory_changes,
-                to_delete_inventory_locations,
-            ) = obj.get_location_adjustment_entities()
-        created_items = super().bulk_create(objs, *args, **kwargs)
-        InventoryLocation.objects.bulk_create(to_create_inventory_changes)
-        InventoryLocation.objects.bulk_update(
-            to_update_inventory_changes, fields=["quantity"]
-        )
-        return created_items
-
 
 class InventoryLocationManager(ModelManager):
-    def _group_inventory_quantities(self, items):
-        grouped = defaultdict(int)
-        for entry in items or []:
-            key = (entry.get("inventoryItemId"), entry.get("locationId"))
-            grouped[key] += int(entry.get("quantity") or 0)
-        return [
-            {"inventoryItemId": inv_id, "locationId": loc_id, "quantity": qty}
-            for (inv_id, loc_id), qty in grouped.items()
-        ]
+    """Bulk helpers that keep reservation counters and Shopify totals in sync.
 
-    def set_shopify_inventory_changes(self, store_code, items):
-        entries = self._group_inventory_quantities(items=items)
-        set_inventory_quantities(store_code, entries)
+    ``shopify_store_code`` is accepted on the bulk methods for backwards
+    compatibility only; the store is now resolved from
+    ``InventoryLocation.shopify_location.company``.
+    """
+
+    @staticmethod
+    def _collect_shopify_pairs(objs: Iterable[InventoryLocation]) -> set[tuple]:
+        pairs: set[tuple] = set()
+        for obj in objs:
+            pairs |= obj.shopify_push_pairs()
+        return pairs
+
+    @staticmethod
+    def _schedule_shopify_push(pairs: set[tuple]) -> None:
+        if not pairs:
+            return
+        from inventory.integration.shopify.services import ShopifyInventoryService
+
+        ShopifyInventoryService.schedule_push(pairs)
 
     @atomic
     def bulk_create(
@@ -246,25 +222,11 @@ class InventoryLocationManager(ModelManager):
         """
         Bulk create inventory location entries and optionally update Shopify.
         :param objs: List of InventoryLocation objects to create
-        :param shopify_store_code: Shopify Store code to update
-        :param update_shopify: Flag to determine if Shopify
+        :param shopify_store_code: Unused; kept for backwards compatibility
+        :param update_shopify: Push aggregated totals to Shopify after commit
         """
-
-        update_shopify = False  # TODO: remove this line to enable Shopify inventory updates, as of 2026-08-20, we are not updating Shopify inventory
-
-        shopify_inventory_items = []
-        for obj in objs:
-            if shopify_inventory_level := obj.get_shopify_quantity_change_models():
-                shopify_inventory_items.extend(shopify_inventory_level)
-
+        objs = list(objs)
         created_items = super().bulk_create(objs, *args, **kwargs)
-        if update_shopify and shopify_inventory_items:
-            try:
-                self.set_shopify_inventory_changes(
-                    store_code=shopify_store_code, items=shopify_inventory_items
-                )
-            except Exception as e:
-                logging.error("Error syncing shopify")
         product_ids = {
             int(obj.product_id)
             for obj in created_items
@@ -274,6 +236,8 @@ class InventoryLocationManager(ModelManager):
             from inventory.services.reservation import recompute_product_reserved
 
             recompute_product_reserved(product_ids)
+        if update_shopify:
+            self._schedule_shopify_push(self._collect_shopify_pairs(created_items))
         return created_items
 
     def bulk_update(
@@ -285,6 +249,7 @@ class InventoryLocationManager(ModelManager):
         *args,
         **kwargs,
     ) -> int:
+        objs = list(objs)
         field_set = set(fields)
         updated = super().bulk_update(objs, fields, *args, **kwargs)
         if "quantity" in field_set:
@@ -295,6 +260,11 @@ class InventoryLocationManager(ModelManager):
                 from inventory.services.reservation import recompute_product_reserved
 
                 recompute_product_reserved(product_ids)
+        if update_shopify and field_set & {"quantity", "shopify_location"}:
+            pairs = self._collect_shopify_pairs(objs)
+            for obj in objs:
+                obj._old_shopify_location_id = obj.shopify_location_id
+            self._schedule_shopify_push(pairs)
         return updated
 
     def bulk_delete(
@@ -307,12 +277,17 @@ class InventoryLocationManager(ModelManager):
         product_ids = {
             int(obj.product_id) for obj in objs if getattr(obj, "product_id", None)
         }
+        pairs = self._collect_shopify_pairs(objs)
         for obj in objs:
+            # One aggregated push below instead of one per post_delete signal.
+            obj._skip_shopify_push = True
             obj.delete()
         if product_ids:
             from inventory.services.reservation import recompute_product_reserved
 
             recompute_product_reserved(product_ids)
+        if update_shopify:
+            self._schedule_shopify_push(pairs)
 
 
 class FinishedProductManager(ModelManager):
@@ -501,16 +476,6 @@ class Product(ModelMixin):
     def save(self, *args, **kwargs):
         self._validate_additional_info()
         instance = super().save(*args, **kwargs)
-        # fire low stock alerts only when the quantity actually dropped and is now at/below the alert threshold
-        # if (
-        #     self._old_quantity is not None
-        #     and self.alert_on_quantity is not None
-        #     and self.quantity < self._old_quantity
-        #     and self.quantity <= self.alert_on_quantity
-        # ):
-        #     self._handle_low_stock_alert()
-        # if stock_movement := self.build_stock_movement():
-        #     stock_movement.save(update_product=False)
         return instance
 
     # def delete(self, *args, **kwargs):
@@ -651,35 +616,6 @@ class Product(ModelMixin):
                 recipients=managers,
             )
 
-    def build_stock_movement(
-        self,
-        movement_type: MovementTypeChoices = MovementTypeChoices.ADJUSTMENT,
-        performed_at=timezone.now(),
-        source: SourceChoices = SourceChoices.SYSTEM,
-        quantity_delta: int | None = None,
-        note="",
-        staff=None,
-    ):
-        warnings.warn("use StockMovement with InventoryLocation")
-        old_quantity = 0 if self._old_quantity is None else self._old_quantity
-        if quantity_delta is not None:
-            quantity_after = old_quantity + quantity_delta
-        else:
-            quantity_delta = self.quantity - old_quantity
-            quantity_after = self.quantity
-        if quantity_after != old_quantity:
-            return StockMovement(
-                product=self,
-                quantity_before=old_quantity,
-                quantity_after=quantity_after,
-                quantity_delta=quantity_delta,
-                movement_type=movement_type,
-                note=note,
-                source=source,
-                performed_at=performed_at,
-                staff=staff,
-            )
-
     @classmethod
     def sync_shopify_inventory_for_client(
         cls,
@@ -724,85 +660,9 @@ class Product(ModelMixin):
         }
 
 
-class Location(ModelMixin):
-    name = models.CharField(
-        max_length=255,
-        unique=True,
-        help_text="Name of the physical location (e.g., Warehouse A, Shelf B2)",
-    )
-    ordering = models.PositiveIntegerField(
-        default=0,
-        help_text="Ordering index for displaying locations in a specific order",
-        blank=True,
-    )
-    length = models.DecimalField(
-        max_digits=8,
-        decimal_places=2,
-        null=True,
-        blank=True,
-        help_text="Usable length of the location in inches",
-    )
-    width = models.DecimalField(
-        max_digits=8,
-        decimal_places=2,
-        null=True,
-        blank=True,
-        help_text="Usable width of the location in inches",
-    )
-    height = models.DecimalField(
-        max_digits=8,
-        decimal_places=2,
-        null=True,
-        blank=True,
-        help_text="Usable height of the location in inches",
-    )
-    max_weight = models.DecimalField(
-        max_digits=10,
-        decimal_places=3,
-        null=True,
-        blank=True,
-        help_text="Maximum weight capacity of the location in pounds (lbs)",
-    )
-
-    @property
-    def has_dimensions(self) -> bool:
-        return all(
-            value is not None and value > 0
-            for value in (self.length, self.width, self.height)
-        )
-
-    @property
-    def capacity_volume(self) -> float | None:
-        """Usable volume in cubic inches, or None when dimensions are unknown."""
-        if not self.has_dimensions:
-            return None
-        return float(self.length) * float(self.width) * float(self.height)
-
-    @classmethod
-    def get_default_location(cls) -> Location:
-        location, _ = cls.objects.get_or_create(
-            name="Unassigned", defaults={"ordering": 1}
-        )
-        return location
-
-    def save(self, *args, **kwargs) -> None:
-        if not self.pk:
-            last_ordering = (
-                Location.objects.aggregate(max_ordering=models.Max("ordering"))[
-                    "max_ordering"
-                ]
-                or 0
-            )
-            if self.ordering == 0:
-                self.ordering = last_ordering + 1
-        return super().save(*args, **kwargs)
-
-    class Meta:
-        ordering = ["ordering", "name"]
-
-
 class InventoryLocation(ModelMixin):
     _old_quantity = None
+    _old_shopify_location_id = None
     quantity_delta = 0
 
     def __init__(self, *args, **kwargs):
@@ -811,8 +671,12 @@ class InventoryLocation(ModelMixin):
         super().__init__(*args, **kwargs)
         if self.pk:
             self._old_quantity = self.quantity
+            # Read from __dict__ so a deferred instance (refresh_from_db with
+            # ``fields=``) does not trigger a nested load that re-enters __init__.
+            self._old_shopify_location_id = self.__dict__.get("shopify_location_id")
         else:
             self._old_quantity = 0
+            self._old_shopify_location_id = None
 
     product = models.ForeignKey(
         Product, on_delete=models.CASCADE, related_name="inventory_locations"
@@ -834,7 +698,7 @@ class InventoryLocation(ModelMixin):
     )
     quantity_available = models.GeneratedField(
         expression=models.F("quantity") - models.F("quantity_reserved"),
-        output_field=models.PositiveIntegerField(),
+        output_field=models.IntegerField(),
         db_persist=True,
     )
     location = models.ForeignKey(
@@ -854,57 +718,40 @@ class InventoryLocation(ModelMixin):
     #     blank=True,
     #     help_text="Shopify location name where this inventory is stored",
     # )
-    shopify_integration = SchemaField(
-        schema=InventoryLocationShopifyIntegrationSchema, null=True, blank=True
+    # shopify_integration = SchemaField(
+    #     schema=InventoryLocationShopifyIntegrationSchema, null=True, blank=True
+    # )
+
+    shopify_location = models.ForeignKey(
+        ShopifyLocation,
+        on_delete=models.CASCADE,
+        related_name="inventory_locations",
+        null=True,
+        blank=True,
+        help_text="Shopify location where this inventory is stored",
     )
+
     objects = InventoryLocationManager()
 
-    def get_shopify_quantity_change_models(
-        self, shopify_store_code: str = ""
-    ) -> list[dict] | None:
-        # if not self.product.client or (
-        #     self.product.client and not self.product.client.is_shopify_inventory
-        # ):
-        #     # no shopify integration for this product's client
-        #     return
-        # store_code = shopify_store_code or self.product.client.shopify_store_code
-        # product_shopify_integration = (
-        #     self.product.shopify_integration if self.product.shopify_integration else {}
-        # )
-        # inventory_item_id = (
-        #     product_shopify_integration.get("inventory_item_id")
-        #     if isinstance(product_shopify_integration, dict)
-        #     else None
-        # )
-        # if not inventory_item_id and store_code:
-        #     inventory_item_id = (
-        #         product_shopify_integration.get(store_code, {}).get("inventory_item_id")
-        #         if isinstance(product_shopify_integration, dict)
-        #         else None
-        #     )
-        # if not inventory_item_id:
-        #     # meaning, product is being created (probably)
-        #     return [
-        #         {
-        #             "quantity": item.get("quantity"),
-        #             "locationId": item.get("id"),
-        #             # "compareQuantity": item.get("prev_quantity", 0),
-        #         }
-        #         for item in self.shopify_integration or []
-        #     ]
-        # return [
-        #     {
-        #         "inventoryItemId": inventory_item_id,
-        #         "quantity": item.get("quantity"),
-        #         "locationId": item.get("id"),
-        #         # "compareQuantity": item.get("prev_quantity", 0),
-        #     }
-        #     for item in self.shopify_integration or []
-        # ]
-        return {}
+    def shopify_push_pairs(self) -> set[tuple[int, int]]:
+        """``(product_id, shopify_location_id)`` pairs whose Shopify total this row affects.
 
-    class Meta:
-        unique_together = ("product", "location", "client")
+        Includes the previous Shopify location when the row was moved, so both the
+        old and the new Shopify location get their totals re-pushed.
+        """
+        pairs = set()
+        if not self.product_id:
+            return pairs
+        for shopify_location_id in (
+            self.shopify_location_id,
+            self._old_shopify_location_id,
+        ):
+            if shopify_location_id is not None:
+                pairs.add((self.product_id, shopify_location_id))
+        return pairs
+
+    # class Meta:
+    #     unique_together = ("product", "location", "client")
 
     def save(self, *args, **kwargs) -> None:
         # instance = super().save(*args, **kwargs)
@@ -1098,178 +945,29 @@ class InventoryReservation(ModelMixin):
         return None
 
 
-class StockMovement(ModelMixin):
-    location_changes: Collection[InventoryLocation] = []
-
-    def __init__(self, *args, **kwargs) -> None:
-        if "location_changes" in kwargs:
-            self.location_changes = kwargs.pop("location_changes")
-        super().__init__(*args, **kwargs)
-
-    product = models.ForeignKey(
-        "Product",
-        on_delete=models.CASCADE,
-        related_name="stock_movements",
-    )
-    movement_type = models.CharField(
-        max_length=32,
-        choices=MovementTypeChoices.choices,
-    )
-    quantity_delta = models.IntegerField(
-        help_text="Positive values add stock, negative values remove stock",
-    )
-    quantity_before = models.IntegerField(editable=False, default=0)
-    quantity_after = models.IntegerField(editable=False)
-    performed_at = models.DateTimeField(default=timezone.now)
-    source = models.CharField(
-        max_length=32,
-        choices=SourceChoices.choices,
-        default=SourceChoices.MANUAL,
-    )
-    note = models.CharField(max_length=512, blank=True, default="")
-    staff = models.ForeignKey(
-        User,
-        on_delete=models.SET_NULL,
-        null=True,
-        blank=True,
-        related_name="stock_movements",
-    )
-
-    objects = StockMovementManager()
-
-    def clean(self):
-        quantity_before = self.quantity_before or self.product.quantity
-        quantity_after = self.quantity_after
-        if not self.quantity_after and self.quantity_delta is not None:
-            quantity_after = quantity_before + self.quantity_delta
-        self.quantity_before = quantity_before
-        self.quantity_after = quantity_after
-        return super().clean()
-
-    def get_location_adjustment_entities(self):
-        """
-        Docstring for _handle_location_adjustment
-
-        :param self: Description
-        :return: tuple: (to_create_inventory_locations, to_update_inventory_locations)
-        1. Iterate through location_changes and prepare InventoryLocation instances
-        2. If location_id is not set, assign default location
-        3. Update quantities based on quantity_delta
-        4. Separate instances into to_create and to_update lists
-        5. Return the two lists
-        """
-
-        to_create_inventory_locations = []
-        to_update_inventory_locations = []
-        to_delete_inventory_locations = []
-
-        location_changes = self.location_changes
-        existing_locations = {
-            inventory_location.location_id: inventory_location
-            for inventory_location in InventoryLocation.objects.filter(
-                product_id=self.product_id,
-            )
-        }
-        if not location_changes:
-            default_location = InventoryLocation(
-                product_id=self.product_id,
-                location=Location.get_default_location(),
-                quantity_delta=self.quantity_delta,
-            )
-            location_changes = [default_location]
-
-        for new_location_change in location_changes:
-            if new_location_change.location_id in existing_locations:
-                _inventory_location = existing_locations[
-                    new_location_change.location_id
-                ]
-                _inventory_location.quantity += new_location_change.quantity_delta
-                _inventory_location.shopify_integration = (
-                    new_location_change.shopify_integration
-                )
-                if _inventory_location.quantity < 0:
-                    raise ValidationError(
-                        f"Insufficient inventory at location {new_location_change.location.name} "
-                        f"for product {self.product.name}."
-                    )
-                if _inventory_location.pk:
-                    to_update_inventory_locations.append(
-                        existing_locations.pop(new_location_change.location_id)
-                    )
-                elif not _inventory_location.pk:
-                    to_create_inventory_locations.append(
-                        existing_locations.pop(new_location_change.location_id)
-                    )
-            else:
-                quantity_delta = new_location_change.quantity_delta or 0
-                if quantity_delta < 0:
-                    raise ValidationError(
-                        f"Insufficient inventory at location "
-                        f"{new_location_change.location.name} "
-                        f"for product {self.product.name}."
-                    )
-                to_create_inventory_locations.append(
-                    InventoryLocation(
-                        product_id=self.product_id,
-                        location_id=new_location_change.location_id,
-                        quantity=quantity_delta,
-                        shopify_integration=new_location_change.shopify_integration,
-                    )
-                )
-        to_delete_inventory_locations = existing_locations.values()
-        return (
-            to_create_inventory_locations,
-            to_update_inventory_locations,
-            to_delete_inventory_locations,
-        )
-
-    class Meta:
-        ordering = ["-performed_at", "-id"]
-
-    @transaction.atomic
-    def save(
-        self,
-        update_product=True,  # if true, this will update product quantity
-        update_shopify_locations=True,
-        *args,
-        **kwargs,
-    ):
-        instance = super().save(*args, **kwargs)
-        (
-            to_create_inventory_locations,
-            to_update_inventory_locations,
-            to_delete_inventory_locations,
-        ) = self.get_location_adjustment_entities()
-
-        shopify_store_code = getattr(self.product.client, "shopify_store_code", "")
-
-        if to_create_inventory_locations:
-            InventoryLocation.objects.bulk_create(
-                objs=to_create_inventory_locations,
-                shopify_store_code=shopify_store_code,
-                update_shopify=update_shopify_locations,
-            )
-        if to_update_inventory_locations:
-            InventoryLocation.objects.bulk_update(
-                objs=to_update_inventory_locations,
-                fields=["quantity", "shopify_integration"],
-                shopify_store_code=shopify_store_code,
-                update_shopify=update_shopify_locations,
-            )
-        if to_delete_inventory_locations:
-            InventoryLocation.objects.bulk_delete(
-                objs=to_delete_inventory_locations,
-                shopify_store_code=shopify_store_code,
-                update_shopify=update_shopify_locations,
-            )
-        if update_product:
-            product = Product._base_manager.select_for_update().get(pk=self.product_id)
-            product.save(update_fields=["updated_at", "shopify_integration"])
-        return instance
-
-
 class FinishedProduct(Product):
     objects = FinishedProductManager()
 
     class Meta:
         proxy = True
+
+
+class FinishedProductService(ModelMixin):
+    product = models.ForeignKey(
+        FinishedProduct,
+        on_delete=models.CASCADE,
+        related_name="finished_product_services",
+    )
+    service = models.ForeignKey(
+        "purchase_order.VendorService",
+        on_delete=models.CASCADE,
+        related_name="finished_product_services",
+    )
+    ordering = models.PositiveIntegerField(
+        default=0,
+        help_text="the ordering the services to be performed on the blank product",
+    )
+
+    class Meta:
+        unique_together = ("product", "service")
+        ordering = ["ordering", "id"]

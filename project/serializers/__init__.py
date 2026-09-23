@@ -13,6 +13,10 @@ from .project import (
     ProjectAdditionalFeeSerializer,
     ProjectOrderRowSerializer,
 )
+from .project_stage import (
+    ProjectStageSerializer,
+    ProjectStageTemplateSerializer,
+)
 from .task import (
     AcceptAISuggestionSerializer,
     ClientWiseTaskSerializer,
@@ -34,6 +38,10 @@ from .task import (
 from .section import (
     SectionSerializer,
     SectionMiniSerializer,
+)
+from .task_plan_feedback import (
+    TaskPlanFeedbackBulkCreateSerializer,
+    TaskPlanFeedbackSerializer,
 )
 
 __all__ = [
@@ -58,6 +66,9 @@ __all__ = [
     "ProjectStatusUpdateSerializer",
     "ProjectTaskImportSerializer",
     "ProjectOrderRowSerializer",
+    # Project stages
+    "ProjectStageSerializer",
+    "ProjectStageTemplateSerializer",
     # Task serializers
     "AcceptAISuggestionSerializer",
     "ClientWiseTaskSerializer",
@@ -79,4 +90,7 @@ __all__ = [
     "SectionSerializer",
     "SectionMiniSerializer",
     "ProjectAdditionalFeeSerializer",
+    # Plan feedback
+    "TaskPlanFeedbackSerializer",
+    "TaskPlanFeedbackBulkCreateSerializer",
 ]

@@ -20,6 +20,34 @@ class ShopifyQuantity(ShopifyGqlModel):
 class ShopifyLocationRef(ShopifyGqlModel):
     id: str
     name: str
+    is_active: bool = Field(alias="isActive", default=True)
+
+
+class ShopifyPageInfo(ShopifyGqlModel):
+    has_next_page: bool = Field(alias="hasNextPage", default=False)
+    end_cursor: str | None = Field(alias="endCursor", default=None)
+
+
+class ShopifyInventoryLocationData(ShopifyGqlModel):
+    locations: list[ShopifyLocationRef] = Field(default_factory=list)
+    page_info: ShopifyPageInfo = Field(
+        default_factory=ShopifyPageInfo, alias="pageInfo"
+    )
+
+    @model_validator(mode="before")
+    @classmethod
+    def unwrap_locations(cls, value):
+        if not isinstance(value, dict):
+            return value
+        payload = value.get("locations")
+        if isinstance(payload, list):
+            return value
+        if isinstance(payload, dict):
+            return {
+                "locations": payload.get("nodes") or [],
+                "pageInfo": payload.get("pageInfo") or {},
+            }
+        return value
 
 
 class ShopifyInventoryLevel(ShopifyGqlModel):

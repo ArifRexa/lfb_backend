@@ -4,21 +4,33 @@ Provides webhook endpoint for receiving meeting transcripts.
 """
 
 import logging
-from rest_framework import status, viewsets
-from rest_framework.decorators import action
-from rest_framework.response import Response
-from rest_framework.permissions import AllowAny
-from drf_spectacular.utils import extend_schema, extend_schema_view
-from django.views.decorators.csrf import csrf_exempt
-from django.utils.decorators import method_decorator
 
-from integration.models import FirefliesMeeting
+from django.shortcuts import get_object_or_404
+from django.utils.decorators import method_decorator
+from django.views.decorators.csrf import csrf_exempt
+from drf_spectacular.utils import extend_schema, extend_schema_view
+from rest_framework import mixins, status, viewsets
+from rest_framework.decorators import action
+from rest_framework.parsers import FormParser, MultiPartParser
+from rest_framework.permissions import AllowAny, IsAuthenticated
+from rest_framework.response import Response
+
+from integration.models import FirefliesMeeting, MeetingAttachment
+from integration.serializers.fireflies import MeetingAttachmentSerializer
 from integration.services import FirefliesService
 from integration.tasks import (
     process_fireflies_webhook_task,
 )
 
 logger = logging.getLogger(__name__)
+
+
+def resolve_fireflies_meeting(meeting_id: str) -> FirefliesMeeting:
+    """Lookup by DB id first, then by fireflies_id."""
+    try:
+        return FirefliesMeeting.objects.get(id=int(meeting_id))
+    except (FirefliesMeeting.DoesNotExist, ValueError, TypeError):
+        return get_object_or_404(FirefliesMeeting, fireflies_id=meeting_id)
 
 
 @method_decorator(csrf_exempt, name="dispatch")
@@ -266,6 +278,57 @@ class FirefliesViewSet(viewsets.GenericViewSet):
 
     @extend_schema(
         methods=["post"],
+        summary="Accept prospect opportunity offer",
+        description="Create an Opportunity from a new-prospect Fireflies meeting (A9).",
+        request={
+            "type": "object",
+            "properties": {
+                "client_id": {"type": "integer"},
+                "title": {"type": "string"},
+                "scope_summary": {"type": "string"},
+                "intake_answers": {"type": "object"},
+            },
+            "required": ["client_id"],
+        },
+        responses={200: {"type": "object"}},
+    )
+    @action(
+        detail=False,
+        methods=["post"],
+        url_path="meetings/(?P<meeting_id>[^/.]+)/prospect-opportunity",
+    )
+    def prospect_opportunity(self, request, meeting_id=None):
+        """Accept structured new-prospect opportunity offer."""
+        if not request.user or not request.user.is_authenticated:
+            return Response(
+                {"success": False, "error": "Authentication required"},
+                status=status.HTTP_401_UNAUTHORIZED,
+            )
+        from integration.services.fireflies_opportunity_intake import (
+            accept_prospect_opportunity_offer,
+        )
+
+        meeting = resolve_fireflies_meeting(meeting_id)
+        client_id = request.data.get("client_id")
+        if not client_id:
+            return Response(
+                {"success": False, "error": "client_id is required"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        result = accept_prospect_opportunity_offer(
+            meeting,
+            client_id=int(client_id),
+            title=request.data.get("title"),
+            scope_summary=request.data.get("scope_summary"),
+            intake_answers=request.data.get("intake_answers"),
+        )
+        http_status = (
+            status.HTTP_200_OK if result.get("success") else status.HTTP_400_BAD_REQUEST
+        )
+        return Response(result, status=http_status)
+
+    @extend_schema(
+        methods=["post"],
         summary="Reprocess Meeting",
         description="Re-trigger the intake and extraction pipeline for a meeting. Reversible at any time.",
         responses={200: {"type": "object"}},
@@ -303,3 +366,34 @@ class FirefliesViewSet(viewsets.GenericViewSet):
             "message": f"Meeting {meeting_id} queued for reprocessing",
             "meeting_id": meeting.id,
         })
+
+
+class MeetingAttachmentViewSet(
+    mixins.ListModelMixin,
+    mixins.CreateModelMixin,
+    mixins.DestroyModelMixin,
+    viewsets.GenericViewSet,
+):
+    """
+    Nested attachments for a Fireflies meeting.
+
+    GET/POST  .../fireflies/meetings/{meeting_id}/attachments/
+    DELETE    .../fireflies/meetings/{meeting_id}/attachments/{id}/
+    """
+
+    serializer_class = MeetingAttachmentSerializer
+    parser_classes = [MultiPartParser, FormParser]
+    permission_classes = [IsAuthenticated]
+
+    def get_meeting(self) -> FirefliesMeeting:
+        return resolve_fireflies_meeting(self.kwargs["meeting_id"])
+
+    def get_queryset(self):
+        meeting = self.get_meeting()
+        return MeetingAttachment.objects.filter(meeting_id=meeting.id).select_related(
+            "uploaded_by", "meeting"
+        )
+
+    def perform_create(self, serializer):
+        meeting = self.get_meeting()
+        serializer.save(meeting=meeting, uploaded_by=self.request.user)

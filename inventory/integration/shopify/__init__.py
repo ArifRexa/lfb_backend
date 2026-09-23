@@ -1103,11 +1103,11 @@ def _sync_inventory_locations(
     *,
     store_code: str,
 ):
-    """Upsert Shopify inventory using StockMovement so product.quantity follows locations."""
+    """Upsert Shopify inventory onto the default warehouse location."""
     from django.utils import timezone
 
-    from inventory.constants import MovementTypeChoices, SourceChoices
-    from inventory.models import InventoryLocation, Location, StockMovement
+    from inventory.models import InventoryLocation, Location
+    from inventory.services.locations import set_on_hand
 
     now_iso = timezone.now().isoformat()
     default_location = Location.get_default_location()
@@ -1116,7 +1116,7 @@ def _sync_inventory_locations(
     total_quantity = 0
 
     for loc in inventory_locations or []:
-        location_name = (loc.location or default_location).strip() or default_location
+        location_name = (loc.location or default_location.name).strip() or default_location.name
         quantity = max(int(loc.quantity or 0), 0)
         total_quantity += quantity
         entries.append(
@@ -1130,48 +1130,34 @@ def _sync_inventory_locations(
         )
 
     if not entries:
-        total_quantity = product.quantity
+        total_quantity = int(product.quantity or 0)
 
     existing_locations = list(
         InventoryLocation.objects.filter(product=product).select_related("location")
     )
-    current_total = sum(loc.quantity for loc in existing_locations)
-    delta = total_quantity - current_total
 
-    # Preserve non-Shopify locations with zero delta so StockMovement does not delete them.
-    location_changes: list[InventoryLocation] = [
-        InventoryLocation(
-            product=product,
-            location=default_location,
-            quantity_delta=delta,
-            shopify_integration=entries,
-        )
-    ]
+    shopify_integration = None
+    if entries:
+        first = entries[0]
+        shopify_integration = {
+            "id": first["id"],
+            "last_sync_at": now_iso,
+            "location_name": first["location_name"],
+        }
+
+    set_on_hand(
+        product,
+        default_location,
+        total_quantity,
+        shopify_integration=shopify_integration,
+    )
+
     for existing in existing_locations:
         if existing.location_id == default_location.id:
             continue
         if existing.shopify_integration:
-            # keep parity with previous behavior: drop stale Shopify-linked locations
-            continue
-        location_changes.append(
-            InventoryLocation(
-                product=product,
-                location=existing.location,
-                quantity_delta=0,
-                shopify_integration=existing.shopify_integration,
-            )
-        )
-
-    StockMovement(
-        product=product,
-        movement_type=MovementTypeChoices.ADJUSTMENT,
-        source=SourceChoices.SHOPIFY,
-        note="Shopify inventory sync",
-        quantity_before=current_total,
-        quantity_delta=delta,
-        quantity_after=total_quantity,
-        location_changes=location_changes,
-    ).save(update_shopify_locations=False)
+            # Drop stale Shopify-linked extra rows; non-Shopify warehouses stay.
+            existing.delete()
 
 
 def adjust_inventory_level(

@@ -25,7 +25,7 @@ class CreateOpportunityInput(BaseModel):
     title: str = Field(description="Short title describing the opportunity")
     opportunity_type: str = Field(
         default="other",
-        description="Type: merchandise, design, print, branding, website, photography, other",
+        description="Type: merchandise (or merch), restock, production, design, print, branding, website, photography, other",
     )
     scope_summary: str = Field(default="", description="Brief description of what the client wants")
     estimated_budget: Optional[float] = Field(default=None, description="Estimated budget in USD")
@@ -72,48 +72,24 @@ class CreateOpportunityTool(BaseTool):
         needs_proposal: bool = True,
         notes: str = "",
     ) -> Dict[str, Any]:
-        from project.models import Opportunity
-        from user.models import User
-        from user.constants import UserRoleChoices
+        from project.services.opportunity_intake import create_opportunity_from_intake
 
-        try:
-            client = User.objects.get(id=client_id, role=UserRoleChoices.CLIENT)
-        except User.DoesNotExist:
-            return {"error": f"Client with ID {client_id} not found"}
-
-        opp = Opportunity(
-            client=client,
-            title=title,
-            opportunity_type=opportunity_type,
-            scope_summary=scope_summary,
-            urgency=urgency,
-            source=source,
-            is_net_new=is_net_new,
-            needs_proposal=needs_proposal,
-            notes=notes,
-        )
-        if estimated_budget is not None:
-            opp.estimated_budget = estimated_budget
-        if target_date:
-            from datetime import date as date_type
-            try:
-                opp.target_date = date_type.fromisoformat(target_date)
-            except ValueError:
-                pass
-        opp.save()
-
-        return {
-            "success": True,
-            "opportunity_id": opp.id,
-            "code": opp.full_code,
-            "title": opp.title,
-            "status": opp.status,
-            "client": {"id": client.id, "name": client.name},
-            "message": f"Opportunity {opp.full_code} created successfully.",
-            "_context_update": {
-                "opportunity": {"id": opp.id, "code": opp.full_code, "title": opp.title}
-            },
+        payload = {
+            "client_id": client_id,
+            "title": title,
+            "opportunity_type": opportunity_type,
+            "scope_summary": scope_summary,
+            "urgency": urgency,
+            "source": source,
+            "is_net_new": is_net_new,
+            "needs_proposal": needs_proposal,
+            "notes": notes,
         }
+        if estimated_budget is not None:
+            payload["estimated_budget"] = estimated_budget
+        if target_date:
+            payload["target_date"] = target_date
+        return create_opportunity_from_intake(payload)
 
 
 # =============================================================================
@@ -151,7 +127,7 @@ class SearchOpportunitiesTool(BaseTool):
     def _search_sync(self, query: str, status: Optional[str], client_id: Optional[int], limit: int) -> Dict[str, Any]:
         from project.models import Opportunity
 
-        qs = Opportunity.objects.select_related("client")
+        qs = Opportunity.objects.select_related("client", "assigned_pm")
 
         if query:
             qs = qs.filter(
@@ -176,6 +152,10 @@ class SearchOpportunitiesTool(BaseTool):
                 "urgency": opp.urgency,
                 "opportunity_type": opp.opportunity_type,
                 "client": opp.client.name,
+                "assigned_pm": (
+                    {"id": opp.assigned_pm_id, "name": opp.assigned_pm.name}
+                    if opp.assigned_pm_id else None
+                ),
                 "target_date": str(opp.target_date) if opp.target_date else None,
                 "created_at": str(opp.created_at.date()),
             })
@@ -220,14 +200,15 @@ class GetOpportunityDetailsTool(BaseTool):
     def _get_sync(self, opportunity_identifier: str) -> Dict[str, Any]:
         from project.models import Opportunity
 
+        qs = Opportunity.objects.select_related("client", "assigned_pm")
         opp = None
         if opportunity_identifier.isdigit():
-            opp = Opportunity.objects.filter(id=int(opportunity_identifier)).first()
+            opp = qs.filter(id=int(opportunity_identifier)).first()
         if not opp:
             # Try by code (numeric part)
             code_part = opportunity_identifier.upper().replace("OPP-", "").lstrip("0")
             if code_part.isdigit():
-                opp = Opportunity.objects.filter(code=int(code_part)).first()
+                opp = qs.filter(code=int(code_part)).first()
         if not opp:
             return {"error": f"Opportunity not found: {opportunity_identifier}"}
 
@@ -247,6 +228,10 @@ class GetOpportunityDetailsTool(BaseTool):
             "needs_proposal": opp.needs_proposal,
             "notes": opp.notes or None,
             "client": {"id": opp.client_id, "name": opp.client.name},
+            "assigned_pm": (
+                {"id": opp.assigned_pm_id, "name": opp.assigned_pm.name}
+                if opp.assigned_pm_id else None
+            ),
             "proposal_id": opp.proposal_id,
             "project_id": opp.project_id,
             "created_at": str(opp.created_at.date()),

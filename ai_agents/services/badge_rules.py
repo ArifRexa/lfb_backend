@@ -44,6 +44,7 @@ from django.contrib.contenttypes.models import ContentType
 from django.db import transaction
 from django.utils import timezone
 
+from project.constants import OpportunityStatusChoices
 from user.constants import UserRoleChoices
 
 logger = logging.getLogger(__name__)
@@ -322,6 +323,27 @@ def _task_unassigned_vertical(task) -> bool:
     return task_has_unassigned_vertical(
         task,
         vertical_confirmed=vertical_confirmed_for_task(task),
+    )
+
+
+def _task_estimate_verification(task) -> bool:
+    """B22 / A13 — logged time >50% of estimate with low progress."""
+    from ai_agents.services.estimate_verification import (
+        check_task_estimate_verification,
+    )
+
+    return check_task_estimate_verification(task)
+
+
+def _task_estimate_verification_description(task) -> str:
+    from ai_agents.services.estimate_verification import logged_hours_for_task
+
+    est = task.estimated_hours or 0
+    logged = logged_hours_for_task(task)
+    pct = int((logged / Decimal(str(est)) * 100)) if est else 0
+    return (
+        f"Logged {logged}h of {est}h estimated ({pct}%) with low progress — "
+        "confirm estimate, revise hours, or mark blocked."
     )
 
 
@@ -624,23 +646,8 @@ def _shipment_pending_stale(shipment) -> bool:
 
 
 def _shipment_delivered_no_inventory(shipment) -> bool:
-    """SHP-008: delivered but no StockMovement for any of its items."""
-    if shipment.status != "delivered":
-        return False
-    items = list(shipment.items.all()) if hasattr(shipment, "items") else []
-    if not items:
-        return False
-    try:
-        from inventory.models import StockMovement
-        ct = ContentType.objects.get_for_model(shipment)
-        return not StockMovement.objects.filter(
-            note__icontains=f"shipment={shipment.pk}"
-        ).exists() and not StockMovement.objects.filter(
-            performed_at__gte=shipment.delivered_at,
-            product__in=[i.product_id for i in items if i.product_id],
-        ).exists()
-    except Exception:
-        return False
+    """SHP-008: retired — there is no stock-movement ledger to observe."""
+    return False
 
 
 # --- Inventory Product helpers ---------------------------------------------
@@ -881,6 +888,18 @@ def _opportunity_stale_14d(opp) -> bool:
 
 def _opportunity_stale_30d(opp) -> bool:
     return _opportunity_age_days(opp) >= 30
+
+
+def _workflow_draft_pending_owner_commit(draft) -> bool:
+    from ai_agents.models import WorkflowDraft
+
+    return draft.status == WorkflowDraft.Status.PM_APPROVED
+
+
+def _workflow_draft_owner_impact_description(draft) -> str:
+    from ai_agents.services.draft_commit_impact import build_owner_impact_summary
+
+    return build_owner_impact_summary(draft)
 
 
 def _opportunity_stale_45d(opp) -> bool:
@@ -1423,6 +1442,44 @@ BADGE_RULES = {
             "owner_role": ["assignee", "admin"],
             "timing": "real-time",
             "options": [OPEN_IN_EDITOR, DEFER_OPTION],
+        },
+        {
+            "rule_key": "task_estimate_verification",
+            "spec_id": "A13 / B22",
+            "badge_type": "warning",
+            "description": "Task logged time exceeds half the estimate with low progress",
+            "description_fn": _task_estimate_verification_description,
+            "check": _task_estimate_verification,
+            "owner_role": "assignee",
+            "timing": "real-time",
+            "options": [
+                {
+                    "key": "confirm_estimate",
+                    "label": "Yes — estimate is still accurate",
+                    "handler": "confirm_task_estimate",
+                    "args_schema": [],
+                },
+                {
+                    "key": "revise_hours",
+                    "label": "Revise estimated hours",
+                    "handler": "revise_task_estimated_hours",
+                    "args_schema": [
+                        {
+                            "name": "estimated_hours",
+                            "type": "number",
+                            "required": True,
+                            "label": "New estimated hours",
+                        },
+                    ],
+                },
+                {
+                    "key": "mark_blocked",
+                    "label": "Mark task blocked",
+                    "handler": "mark_task_blocked",
+                    "args_schema": [],
+                },
+                DEFER_OPTION,
+            ],
         },
         {
             "rule_key": "xobj_001",
@@ -2330,6 +2387,23 @@ BADGE_RULES = {
     ],
 
     # ===========================================================
+    # ai_agents.WorkflowDraft — A15 owner handoff (pm_approved)
+    # ===========================================================
+    "workflowdraft": [
+        {
+            "rule_key": "workflow_draft_pending_owner_commit",
+            "spec_id": "(internal)",
+            "badge_type": "info",
+            "description": "PM approved a task plan — review utilization impact before owner commit.",
+            "description_fn": _workflow_draft_owner_impact_description,
+            "check": _workflow_draft_pending_owner_commit,
+            "owner_role": "owner",
+            "timing": "real-time",
+            "options": [OPEN_IN_EDITOR, DEFER_OPTION],
+        },
+    ],
+
+    # ===========================================================
     # client.OnboardingChecklist — kept as-is
     # ===========================================================
     "onboardingchecklist": [
@@ -2430,9 +2504,34 @@ BADGE_RULES = {
     ],
 
     # ===========================================================
-    # project.Opportunity — P1: Stale Opportunity (tiered 14 / 30 / 45 days)
+    # project.Opportunity — B13 intake routing + P1 stale opportunities
     # ===========================================================
     "opportunity": [
+        {
+            "rule_key": "opportunity_pm_intake",
+            "spec_id": "B13",
+            "badge_type": "info",
+            "description": "New opportunity — review the brief and prepare a task plan",
+            "description_fn": lambda obj: (
+                f"New opportunity: {obj.title}. Review the brief and prepare a task plan."
+            ),
+            "check": lambda obj: (
+                obj.is_active
+                and obj.status == OpportunityStatusChoices.NEW
+                and obj.assigned_pm_id is not None
+            ),
+            "owner_role": "assigned_pm",
+            "timing": "real-time",
+            "options": [
+                {
+                    "key": "mark_reviewed",
+                    "label": "Mark reviewed",
+                    "handler": "mark_reviewed",
+                    "manual_dismiss": True,
+                    "args_schema": [],
+                },
+            ],
+        },
         {
             "rule_key": "p1_stale_opp_14d",
             "spec_id": "P1 (nudge)",
@@ -2864,6 +2963,30 @@ def get_options_for_rule(rule_key: str, badge=None):
             },
         ]
 
+    if rule_key == "fireflies_prospect_opportunity_offer":
+        return [
+            {
+                "key": "accept_prospect_opportunity",
+                "label": "Create opportunity from meeting",
+                "handler": "create_opportunity_from_fireflies_prospect",
+                "args_schema": [
+                    {
+                        "name": "client_id",
+                        "type": "integer",
+                        "required": True,
+                        "label": "Client user ID",
+                    },
+                    {
+                        "name": "title",
+                        "type": "string",
+                        "required": False,
+                        "label": "Opportunity title",
+                    },
+                ],
+            },
+            DEFER_OPTION,
+        ]
+
     if rule_key.startswith("audit_"):
         from ai_agents.services.audit_rules import get_audit_options_for_rule
         return get_audit_options_for_rule(rule_key, badge=badge) or []
@@ -3191,7 +3314,7 @@ RULE_METADATA: dict[str, tuple[str, str]] = {
     ),
     "shp_008": (
         "shipment_management",
-        "Delivered but inventory wasn't decremented — record StockMovement entries for each shipped item.",
+        "Delivered but inventory wasn't decremented — receive the PO items so on-hand matches.",
     ),
     "xobj_003": (
         "purchase_order_management",
@@ -3338,6 +3461,22 @@ RULE_METADATA: dict[str, tuple[str, str]] = {
     "warehouse_no_activity": (
         "task_management",
         "Check in with the warehouse worker — zero completions for multiple days.",
+    ),
+    "team_utilization_heavy": (
+        "project_management",
+        "Review swimlane capacity — a team member crossed 85% utilization.",
+    ),
+    "team_utilization_overloaded": (
+        "project_management",
+        "Review swimlane capacity — a team member crossed 100% utilization.",
+    ),
+    "task_estimate_verification": (
+        "task_management",
+        "Confirm the estimate, revise hours, or mark the task blocked if work is stalled.",
+    ),
+    "workflow_draft_pending_owner_commit": (
+        "project_management",
+        "Review the PM-approved plan and utilization impact; commit-all UI is not available yet.",
     ),
 
     # S1 — Content Overdue
@@ -3551,6 +3690,9 @@ class BadgeRulesEngine:
         assignees rather than a UserRoleChoices row, so spec entries like
         "Routes to: Assignee, Jana" can be encoded as
         ``["assignee", "production_manager"]``.
+
+        ``"assigned_pm"`` resolves only to the opportunity's active PM,
+        with no role-based fallback.
         """
         if isinstance(role_spec, str):
             role_keys = [role_spec]
@@ -3560,7 +3702,10 @@ class BadgeRulesEngine:
         seen_ids = set()
         ordered = []
         for key in role_keys:
-            if key == "assignee":
+            if key == "assigned_pm":
+                pm = getattr(obj, "assigned_pm", None)
+                candidates = [pm] if pm is not None and pm.is_active else []
+            elif key == "assignee":
                 candidates = self._resolve_assignees(obj)
             else:
                 candidates = self._resolve_owners_for_role(key, obj)
@@ -3742,6 +3887,7 @@ _RULE_KEY_TO_MODEL = {
     "clientprofile": "client.ClientProfile",
     "projectproposal": "project.ProjectProposal",
     "onboardingchecklist": "client.OnboardingChecklist",
+    "workflowdraft": "ai_agents.WorkflowDraft",
     # Housekeeping spec additions
     "opportunity": "project.Opportunity",
     "contentitem": "social.ContentItem",
