@@ -1386,6 +1386,10 @@ class TaskViewSet(BaseModelViewSet, TaskReportMixin):
             },
         )
         tracker.start()
+        task = tracker.task
+        if task.status == TaskStatusChoices.PENDING:
+            task.status = TaskStatusChoices.IN_PROGRESS
+            task.save()
         # Publish real time event to Channels
         RealtimeService.publish("task_timer_started", {"task_id": pk})
 

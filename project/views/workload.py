@@ -13,7 +13,9 @@ from project.serializers.workload import (
     SwimlaneQuerySerializer,
     WorkloadAnalyzeRequestSerializer,
 )
+from project.serializers.workload_apply import WorkloadApplyRecommendationSerializer
 from project.serializers.workload_reassign import WorkloadReassignSerializer
+from project.services.workload_sensitivity_apply import apply_sensitivity_recommendation
 from project.services.workload import build_team_swimlane
 from project.services.workload_reassign import apply_workload_reassignments
 from project.services.workload_sensitivity import analyze_workload_sensitivity
@@ -199,5 +201,36 @@ class WorkloadViewSet(BaseModelViewSet):
                 period_end=params["end_date"],
                 target_utilization_pct=params["target_utilization_pct"],
                 include_pipeline=params.get("include_pipeline", False),
+                include_tentative=params.get("include_tentative", True),
             )
         )
+
+    @extend_schema(
+        tags=["Workload"],
+        summary="Apply a single sensitivity recommendation (A14)",
+        request=WorkloadApplyRecommendationSerializer,
+        responses={200: OpenApiResponse(description="Apply result")},
+    )
+    @action(detail=False, methods=["post"], url_path="apply-recommendation")
+    def apply_recommendation(self, request):
+        if request.user.role not in SWIMLANE_ALLOWED_ROLES:
+            return Response(
+                {"detail": "You do not have permission to apply workload recommendations."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        query = SwimlaneQuerySerializer(data=request.query_params)
+        query.is_valid(raise_exception=True)
+        period = query.validated_data
+
+        body = WorkloadApplyRecommendationSerializer(data=request.data)
+        body.is_valid(raise_exception=True)
+
+        result = apply_sensitivity_recommendation(
+            body.validated_data,
+            period_start=period["start_date"],
+            period_end=period["end_date"],
+            acting_user=request.user,
+        )
+        if not result.get("success"):
+            return Response(result, status=status.HTTP_400_BAD_REQUEST)
+        return Response(result)

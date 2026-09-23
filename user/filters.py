@@ -71,6 +71,7 @@ class UserFilterSet(BaseModelFilterSet):
 
 class AddressFilterSet(BaseModelFilterSet):
     client = filters.BaseCSVFilter(method="filter_user")
+    company = filters.NumberFilter(field_name="user__company_id")
 
     def filter_user(self, queryset, name, value):
         if not value:
@@ -98,6 +99,7 @@ class AddressFilterSet(BaseModelFilterSet):
         model = Address
         fields = [
             "user",
+            "company",
             "is_billing_address",
             "is_shipping_address",
             "is_default_billing_address",

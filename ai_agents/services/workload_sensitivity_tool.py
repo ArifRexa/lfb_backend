@@ -52,6 +52,7 @@ def run_workload_sensitivity_analysis(
     end_date: date | None = None,
     role: str | None = None,
     user_ids: list[int] | None = None,
+    include_tentative: bool = True,
 ) -> dict[str, Any]:
     """
     Call B20 analyze_workload_sensitivity with swimlane staff selection.
@@ -76,4 +77,5 @@ def run_workload_sensitivity_analysis(
         period_end=end_date,
         target_utilization_pct=target_utilization_pct,
         include_pipeline=include_pipeline,
+        include_tentative=include_tentative,
     )

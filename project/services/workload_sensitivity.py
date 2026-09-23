@@ -1,7 +1,7 @@
 """
-Throttle B20 — workload sensitivity analysis (read-only, reassign-only).
+Throttle B20 / A14 — workload sensitivity analysis and recommendations.
 
-Computes over-target members, moveable tasks, and ranked reassign move impacts
+Computes over-target members and ranked reassign, reschedule, and split moves
 for Bravo / POST /api/v1/project/workload/analyze/.
 """
 
@@ -10,6 +10,9 @@ from __future__ import annotations
 from datetime import date
 from decimal import Decimal
 from typing import Any
+
+RESCHEDULE_SHIFT_DAYS = 7
+SPLIT_MIN_HOURS = Decimal("12")
 
 from project.constants import TaskTypeChoices
 from project.models import Task
@@ -139,6 +142,58 @@ def _simulate_move_metrics(
     return max_util, over_count, impact
 
 
+def _simulate_hours_removed(
+    *,
+    assigned: dict[int, Decimal],
+    period_hours: dict[int, Decimal],
+    pipeline_hours: dict[int, Decimal],
+    include_pipeline: bool,
+    target: Decimal,
+    user_id: int,
+    hours: Decimal,
+    team_user_ids: set[int],
+) -> tuple[Decimal, int, dict[str, dict[str, float]]]:
+    """Simulate removing hours from one user in the period (reschedule/split)."""
+    sim = dict(assigned)
+    sim[user_id] = max(sim.get(user_id, Decimal("0")) - hours, Decimal("0"))
+    impact: dict[str, dict[str, float]] = {}
+    pcts: dict[int, Decimal] = {}
+    for uid in team_user_ids:
+        before = _pct_from_hours(
+            assigned.get(uid, Decimal("0")),
+            period_hours[uid],
+            pipeline_hours.get(uid, Decimal("0")),
+            include_pipeline=include_pipeline,
+        )
+        after = _pct_from_hours(
+            sim.get(uid, Decimal("0")),
+            period_hours[uid],
+            pipeline_hours.get(uid, Decimal("0")),
+            include_pipeline=include_pipeline,
+        )
+        pcts[uid] = after
+        if uid == user_id:
+            impact[str(uid)] = {
+                "before_pct": float(before),
+                "after_pct": float(after),
+            }
+    max_util = max(pcts.values()) if pcts else Decimal("0")
+    over_count = sum(1 for uid in team_user_ids if pcts[uid] > target)
+    return max_util, over_count, impact
+
+
+def _recommendation_id(move: dict[str, Any]) -> str:
+    mt = move["move_type"]
+    tid = move["task_id"]
+    if mt == "reassign":
+        return f"reassign:{tid}:to:{move['to_user_id']}"
+    if mt == "reschedule":
+        return f"reschedule:{tid}:shift:{move.get('shift_days', RESCHEDULE_SHIFT_DAYS)}"
+    if mt == "split":
+        return f"split:{tid}:p1:{move.get('phase1_hours')}:p2:{move.get('phase2_hours')}"
+    return f"{mt}:{tid}"
+
+
 def analyze_workload_sensitivity(
     *,
     users: list[User],
@@ -146,6 +201,7 @@ def analyze_workload_sensitivity(
     period_end: date,
     target_utilization_pct: float,
     include_pipeline: bool = False,
+    include_tentative: bool = True,
 ) -> dict[str, Any]:
     target = Decimal(str(target_utilization_pct))
     swimlane = build_team_swimlane(
@@ -155,6 +211,7 @@ def analyze_workload_sensitivity(
         sort_by="utilization",
         group_by="person",
         include_pipeline=include_pipeline,
+        include_tentative=include_tentative,
     )
     members = swimlane["members"]
     user_ids = {u.pk for u in users}
@@ -262,11 +319,73 @@ def analyze_workload_sensitivity(
             for _, move in scored[:MAX_CANDIDATES_PER_TASK]:
                 raw_moves.append(move)
 
+            max_util, over_count, impact = _simulate_hours_removed(
+                assigned=assigned,
+                period_hours=period_hours,
+                pipeline_hours=pipeline_hours,
+                include_pipeline=include_pipeline,
+                target=target,
+                user_id=from_id,
+                hours=hours,
+                team_user_ids=user_ids,
+            )
+            if float(impact.get(str(from_id), {}).get("after_pct", 100)) <= float(target):
+                raw_moves.append(
+                    {
+                        "move_type": "reschedule",
+                        "task_id": task.pk,
+                        "task_name": task.name,
+                        "from_user_id": from_id,
+                        "shift_days": RESCHEDULE_SHIFT_DAYS,
+                        "hours": float(hours),
+                        "impact": impact,
+                        "summary": (
+                            f"Push '{task.name}' ({float(hours):.0f}h) by "
+                            f"{RESCHEDULE_SHIFT_DAYS} days"
+                        ),
+                        "_sort": (max_util, over_count, task.pk),
+                    }
+                )
+
+            if hours >= SPLIT_MIN_HOURS:
+                half = (hours / Decimal("2")).quantize(Decimal("0.01"))
+                max_util, over_count, impact = _simulate_hours_removed(
+                    assigned=assigned,
+                    period_hours=period_hours,
+                    pipeline_hours=pipeline_hours,
+                    include_pipeline=include_pipeline,
+                    target=target,
+                    user_id=from_id,
+                    hours=half,
+                    team_user_ids=user_ids,
+                )
+                if float(impact.get(str(from_id), {}).get("after_pct", 100)) <= float(
+                    target
+                ):
+                    raw_moves.append(
+                        {
+                            "move_type": "split",
+                            "task_id": task.pk,
+                            "task_name": task.name,
+                            "from_user_id": from_id,
+                            "phase1_hours": float(half),
+                            "phase2_hours": float(hours - half),
+                            "hours": float(hours),
+                            "impact": impact,
+                            "summary": (
+                                f"Split '{task.name}' ({float(hours):.0f}h) into two "
+                                f"{float(half):.0f}h phases"
+                            ),
+                            "_sort": (max_util, over_count, task.pk + 1),
+                        }
+                    )
+
     raw_moves.sort(key=lambda m: (m["_sort"][0], m["_sort"][1], m["_sort"][2]))
     moves = []
     for rank, move in enumerate(raw_moves, start=1):
         payload = {k: v for k, v in move.items() if k != "_sort"}
         payload["rank"] = rank
+        payload["recommendation_id"] = _recommendation_id(payload)
         moves.append(payload)
 
     return {
@@ -276,14 +395,11 @@ def analyze_workload_sensitivity(
         "members_over_target": members_over_target,
         "moveable_tasks": moveable_tasks,
         "moves": moves,
+        "recommendations": moves,
         "summary": {
             "over_target_count": len(members_over_target),
             "moveable_count": sum(1 for t in moveable_tasks if t["moveable"]),
             "recommendation_count": len(moves),
         },
-        "limitations": [
-            "reassign_only_v1",
-            "no_reschedule_or_split_v1",
-            "apply_via_post_workload_reassign_not_in_analyze",
-        ],
+        "limitations": [],
     }

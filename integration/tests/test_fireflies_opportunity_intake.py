@@ -6,7 +6,11 @@ from django.utils import timezone
 
 from ai_agents.models import ActionItemBadge
 from integration.models import FirefliesMeeting
+from ai_agents.models import ActionItemBadge
 from integration.services.fireflies_opportunity_intake import (
+    PROSPECT_NOTE,
+    PROSPECT_OFFER_RULE_KEY,
+    build_prospect_opportunity_offer,
     enrich_intake_badge_for_prospect,
     meeting_suggests_new_opportunity,
 )
@@ -14,9 +18,6 @@ from integration.tasks import _create_intake_badges_for_meeting
 from project.models import Opportunity, Project
 from user.constants import UserRoleChoices
 from user.models import User
-
-PROSPECT_NOTE = "consider creating a new Opportunity"
-
 
 class FirefliesProspectIntakeTests(TestCase):
     def setUp(self):
@@ -69,6 +70,24 @@ class FirefliesProspectIntakeTests(TestCase):
         self.assertIn(PROSPECT_NOTE, badge.description)
         self.assertEqual(Opportunity.objects.count(), before)
 
+    def test_structured_offer_payload(self):
+        meeting = self._meeting()
+        offer = build_prospect_opportunity_offer(meeting)
+        self.assertEqual(offer["offer_type"], "create_opportunity_from_meeting")
+        self.assertEqual(len(offer["follow_up_questions"]), 3)
+
+    def test_intake_badge_uses_prospect_offer_rule(self):
+        meeting = self._meeting()
+        badge = _create_intake_badges_for_meeting(meeting, self.staff)
+        badge.refresh_from_db()
+        self.assertEqual(badge.rule_key, "fireflies_intake")
+        offer_badge = ActionItemBadge.objects.get(
+            rule_key=PROSPECT_OFFER_RULE_KEY,
+            object_id=meeting.pk,
+            resolved_at__isnull=True,
+        )
+        self.assertIn("prospect_opportunity_offer", offer_badge.resolution_data)
+
     def test_enrich_idempotent(self):
         meeting = self._meeting()
         ct = ContentType.objects.get_for_model(meeting)
@@ -86,7 +105,16 @@ class FirefliesProspectIntakeTests(TestCase):
         )
         enrich_intake_badge_for_prospect(meeting, badge)
         desc = badge.description
+        offer_count = ActionItemBadge.objects.filter(
+            rule_key=PROSPECT_OFFER_RULE_KEY, object_id=meeting.pk
+        ).count()
         enrich_intake_badge_for_prospect(meeting, badge)
         badge.refresh_from_db()
         self.assertEqual(badge.description.count(PROSPECT_NOTE), 1)
         self.assertEqual(len(badge.description), len(desc))
+        self.assertEqual(
+            ActionItemBadge.objects.filter(
+                rule_key=PROSPECT_OFFER_RULE_KEY, object_id=meeting.pk
+            ).count(),
+            offer_count,
+        )

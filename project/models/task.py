@@ -232,6 +232,7 @@ class Task(ModelMixin, Timer):
     )
 
     # --- Timestamp fields for each major state ---
+    draft_at = models.DateTimeField(null=True, blank=True)
     awaiting_approval_at = models.DateTimeField(null=True, blank=True)
     pending_at = models.DateTimeField(null=True, blank=True)
     in_progress_at = models.DateTimeField(null=True, blank=True)

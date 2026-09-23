@@ -72,6 +72,7 @@ class TaskStatusChoices(models.TextChoices):
     COMPLETED = "completed", "Completed"  # fully done and approved
     CANCELLED = "cancelled", "Cancelled"  # task intentionally cancelled
     ARCHIVED = "archived", "Archived"  # finalized and stored
+    DRAFT = "draft", "Draft"  # task is in draft state
 
     @classmethod
     def get_role_status_mapping(cls):

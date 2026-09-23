@@ -54,6 +54,7 @@ class SwimlaneQuerySerializer(serializers.Serializer):
 class WorkloadAnalyzeRequestSerializer(serializers.Serializer):
     target_utilization_pct = serializers.FloatField(min_value=0, max_value=200)
     include_pipeline = serializers.BooleanField(required=False, default=False)
+    include_tentative = serializers.BooleanField(required=False, default=True)
     start_date = serializers.DateField(required=False)
     end_date = serializers.DateField(required=False)
 
