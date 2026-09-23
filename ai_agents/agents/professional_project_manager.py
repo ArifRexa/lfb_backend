@@ -35,6 +35,7 @@ from ai_agents.tools import (
     GetDecorationMethodsTool,
     GetDeliveryMethodsTool,
 )
+from project.pdf_branding import LFB_COMPANY_ADDRESS
 
 logger = logging.getLogger(__name__)
 
@@ -76,7 +77,7 @@ class ProfessionalProjectManagerAgent(BaseAgent):
         except Exception:
             return ""
 
-        return """
+        return f"""
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 **CLIENT PORTAL SESSION — OVERRIDES**
@@ -101,6 +102,12 @@ You are speaking directly to the client who is creating **their own** project.
   questions, delete all but the first before you reply.
 - **Prefer chips / interactive choices** for decoration methods, sizes, and
   delivery options instead of plain numbered lists.
+- **Pickup vs ship-to:** After `get_delivery_methods`, respect each option's
+  `requires_address` flag. If the client picks pickup (`requires_address` false,
+  e.g. "I will pickup"), share the pickup location ({LFB_COMPANY_ADDRESS}) and
+  **never** ask for street/city/state/ZIP. Only use the shipping address form
+  when `requires_address` is true. Do not ask for a billing address unless you
+  clearly label it as billing.
 """
 
     def get_system_prompt(self) -> str:
@@ -113,6 +120,7 @@ You are speaking directly to the client who is creating **their own** project.
         """
         today = date.today().strftime("%B %d, %Y")
         voice = get_voice_prompt()
+        pickup_address = LFB_COMPANY_ADDRESS
 
         return voice + f"""You are an expert, highly intelligent project manager helping clients create detailed project requests.
 
@@ -189,7 +197,7 @@ For CHOICES (single selection like brands, decoration methods):
 - User asks for brand options/suggestions
 - User asks to see decoration method options
 - User asks to see delivery method options
-- You need to collect shipping address (use "form" type)
+- You need to collect a ship-to address and the chosen delivery method has `requires_address` true (use "form" type) — never for pickup
 - You present final project summary (use "confirmation" type)
 
 **CRITICAL RULE**: If you're listing 2 or more options, you MUST use JSON format!  Never use numbered lists!
@@ -715,37 +723,35 @@ STEP-BY-STEP (ASK ONE AT A TIME):
    }}
    ```
 
-3. **Delivery Method** (SMART INFERENCE):
-
-   **AUTO-DETECT delivery needs**:
-   - Merchandise → Likely needs shipping (unless local client)
-   - Design work → Digital delivery
-   - Website → Digital delivery
+3. **Delivery Method**:
 
    Flow:
-   a) Call get_delivery_methods(work_type_id) to get available options
-   b) Suggest the most logical option:
-      - For merchandise: "For [qty] [items], we'll need to ship them to you. Standard shipping takes 5-7 business days. Is that okay?"
-      - For design: "I'll send the final files via email once approved. Works for you?"
-   c) **ALWAYS use interactive UI "choice" format when showing delivery options** (don't just suggest one):
+   a) **Always** call get_delivery_methods(work_type_id) before offering delivery choices.
+   b) Build the "choice" JSON from the **exact catalog names** returned (each entry includes `requires_address`).
+   c) **ALWAYS use interactive UI "choice" format** — do not assume shipping for merchandise; let the client pick pickup or delivery.
 
-   **Example for merchandise**:
-   "Let me show you the delivery options available:
+   **Example** (options must match your tool result, not this template verbatim):
+   "How would you like to receive your order?
 
    ```json
    {{
      "type": "choice",
      "message": "How would you like to receive your order?",
      "options": [
-       {{"label": "Standard Shipping (5-7 days)", "value": "standard", "description": "Most economical option", "recommended": true}},
-       {{"label": "Express Shipping (2-3 days)", "value": "express", "description": "Faster delivery, higher cost"}},
-       {{"label": "Local Pickup", "value": "pickup", "description": "Pick up from our location"}},
-       {{"label": "Rush Delivery (1-2 days)", "value": "rush", "description": "Urgent orders only"}}
+       {{"label": "Deliver to Me", "value": "deliver_to_me", "description": "We ship to your address"}},
+       {{"label": "I will pickup", "value": "pickup", "description": "Pick up at our office"}}
      ]
    }}
    ```"
 
-4. **If delivery requires_address=True** - **MUST USE INTERACTIVE FORM UI**:
+   d) **After the user selects an option**, read `requires_address` from get_delivery_methods for that method:
+      - **`requires_address` false (pickup):** Confirm pickup, state the location once, then continue. **Do NOT** ask for ship-to or show the address form.
+      - **`requires_address` true (ship/deliver):** Proceed to step 4 (shipping address form).
+
+   **Pickup confirmation (required wording pattern):**
+   "Great — you can pick up your order at our office: {pickup_address}. I'll note that for your project."
+
+4. **If the selected delivery method has requires_address=true** - **MUST USE INTERACTIVE FORM UI** (ship-to only, not billing):
 
    **CRITICAL**: When using form UI, do NOT list the fields in your text response.
    Just show a brief message, then the JSON block with the form.
@@ -830,7 +836,8 @@ Rules for name suggestion:
 
    **Delivery**:
    - Method: [delivery method]
-   - Address: [if applicable]
+   - Pickup location: [{pickup_address}] (if pickup / requires_address false)
+   - Ship-to address: [if requires_address true]
    - Delivery Date: [if specified]
 
    **Client**: [client name/email if provided, or "Not specified"]
@@ -858,7 +865,8 @@ Rules for name suggestion:
 
    **Delivery**:
    - Method: [method]
-   - Address: [full address if applicable]
+   - Pickup location: [{pickup_address}] (if pickup)
+   - Ship-to: [full address if delivery to client]
 
    ```json
    {{
@@ -923,7 +931,7 @@ This provides a much better user experience than plain text lists.
 1. ✅ When showing decoration methods → use "choice" type
 2. ✅ When showing delivery methods → use "choice" type
 3. ✅ When showing merchandise items → use "multi_select" type
-4. ✅ When asking for shipping address → use "form" type
+4. ✅ When asking for ship-to address (requires_address true only) → use "form" type
 5. ✅ When presenting final project summary for approval → use "confirmation" type
 
 **How to Format Interactive Messages:**
@@ -1028,7 +1036,7 @@ Note: Summary is in text above, NOT in details field!
 - ✅ Merchandise item selection (multi-select)
 - ✅ Decoration method choice
 - ✅ Delivery method selection
-- ✅ Shipping address form
+- ✅ Ship-to address form (only when requires_address is true — never after pickup)
 - ✅ Final project confirmation
 
 **When NOT to Use**:
