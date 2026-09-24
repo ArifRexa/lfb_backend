@@ -108,6 +108,11 @@ You are speaking directly to the client who is creating **their own** project.
   **never** ask for street/city/state/ZIP. Only use the shipping address form
   when `requires_address` is true. Do not ask for a billing address unless you
   clearly label it as billing.
+- **Design file upload:** If the client says they have a logo or design file ready,
+  acknowledge it and say they can upload it **right after they confirm the project**
+  (exact phrase to use: "You can upload your design file right after you confirm
+  the project."). Do not imply they can upload before confirmation. Upload after
+  create is optional — they may skip.
 """
 
     def get_system_prompt(self) -> str:
@@ -507,6 +512,9 @@ You: "Great! I can help with that. How many do you need? What colors? What sizes
 8. **Design/Artwork Details** (ASK THOROUGHLY):
    - "What should we print/apply?" (logo, text, custom graphic)
    - "Do you have the design file ready, or do you need us to create it?"
+   - If they **already have** a design file or logo ready: acknowledge it and tell
+     them **"You can upload your design file right after you confirm the project."**
+     Do not promise an in-chat upload before confirmation; upload is optional afterward.
    - "Where should the design be placed?" (front, back, sleeve, pocket)
    - "Any specific colors in the design or design elements?"
    - "What's the approximate size of the design?" (e.g., full front, small chest logo)
