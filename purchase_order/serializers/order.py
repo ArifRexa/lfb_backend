@@ -27,6 +27,36 @@ from user.serializers.address import AddressSerializer
 LINE_VENDOR_SERVICES_PREFETCH_TO_ATTR = "_prefetched_line_vendor_services"
 
 
+class PurchaseOrderPDFUploadSerializer(serializers.Serializer):
+    vendors_order_items = serializers.FileField(
+        help_text="Vendor order PDF (up to 20 MB). Any filename is accepted."
+    )
+
+    def validate_vendors_order_items(self, value):
+        if value.size > 20 * 1024 * 1024:
+            raise serializers.ValidationError("The PDF must be 20 MB or smaller.")
+        value.seek(0)
+        header = value.read(5)
+        value.seek(0)
+        if header != b"%PDF-":
+            raise serializers.ValidationError("Upload a PDF file.")
+        return value
+
+
+class ExtractedPurchaseOrderItemSerializer(serializers.Serializer):
+    sku = serializers.CharField(allow_null=True)
+    product_name = serializers.CharField(allow_null=True)
+    color = serializers.CharField(allow_null=True)
+    variant_name = serializers.CharField(allow_null=True)
+    qty = serializers.IntegerField(allow_null=True)
+    unit_price = serializers.FloatField(allow_null=True)
+    total = serializers.FloatField(allow_null=True)
+
+
+class PurchaseOrderPDFExtractionSerializer(serializers.Serializer):
+    items = ExtractedPurchaseOrderItemSerializer(many=True)
+
+
 class ListOrderSerializer(BaseModelSerializer):
     project = ProjectMiniSerializer(read_only=True, source="task.project")
 

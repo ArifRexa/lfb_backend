@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.db.models import (
     Case,
     CharField,
@@ -28,6 +29,8 @@ from purchase_order.serializers.order import (
     ListOrderSerializer,
     OrderReceiveShipmentSerializer,
     OrderVendorServiceSerializer,
+    PurchaseOrderPDFExtractionSerializer,
+    PurchaseOrderPDFUploadSerializer,
 )
 from purchase_order.services.invoice_matching import InvoiceMatchingService
 
@@ -70,6 +73,7 @@ class OrderViewSet(BaseModelViewSet, ExportMixin):
     action_serializers = {
         "list": ListOrderSerializer,
         "receive_shipment": OrderReceiveShipmentSerializer,
+        "create_purchase_order_from_pdf": PurchaseOrderPDFUploadSerializer,
     }
     action_querysets = {
         "list": Order.objects.select_related("vendor", "task", "task__project").all()
@@ -92,6 +96,51 @@ class OrderViewSet(BaseModelViewSet, ExportMixin):
         "task": "task__name",
         "project": "task__project__name",
     }
+
+    @extend_schema(
+        summary="Extract purchase order items from a vendor PDF",
+        description=(
+            "Upload a vendor PDF using vendors_order_items. Extracts product rows "
+            "only; product matching and purchase order creation are not performed yet."
+        ),
+        request={"multipart/form-data": PurchaseOrderPDFUploadSerializer},
+        responses={200: PurchaseOrderPDFExtractionSerializer},
+    )
+    @decorators.action(
+        detail=False,
+        methods=["post"],
+        url_path="create-purchase-order-from-pdf",
+        parser_classes=[MultiPartParser, FormParser],
+    )
+    def create_purchase_order_from_pdf(self, request, *args, **kwargs):
+        from ai_agents.tools.vendor_order_tools import (
+            ExtractVendorOrderPDFTool,
+            VendorOrderExtractionError,
+        )
+
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        if not getattr(settings, "OPENAI_API_KEY", None):
+            return response.Response(
+                {
+                    "detail": (
+                        "PDF extraction is unavailable: OPENAI_API_KEY is not configured."
+                    )
+                },
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
+
+        uploaded_file = serializer.validated_data["vendors_order_items"]
+        try:
+            dataframe = ExtractVendorOrderPDFTool().invoke(
+                {"pdf_content": uploaded_file.read()}
+            )
+        except VendorOrderExtractionError as exc:
+            return response.Response(
+                {"detail": str(exc)}, status=status.HTTP_502_BAD_GATEWAY
+            )
+
+        return response.Response({"items": dataframe.to_dict(orient="records")})
 
     @decorators.action(detail=False, methods=["get"], url_path="export/xlsx")
     def export_xlsx(self, request):
