@@ -7,6 +7,7 @@ from app.utils.views import BaseModelViewSet
 from project.filters import ProjectStageFilterSet, ProjectStageTemplateFilterSet
 from project.models import ProjectStage, ProjectStageTemplate
 from project.serializers.project_stage import (
+    ProjectStageListSerializer,
     ProjectStageSerializer,
     ProjectStageTemplateSerializer,
 )
@@ -17,12 +18,43 @@ class ProjectStageViewSet(BaseModelViewSet):
     serializer_class = ProjectStageSerializer
     filterset_class = ProjectStageFilterSet
 
-    @action(detail=False, methods=["post"], url_path="bulk-create")
-    def bulk_create(self, request):
-        serializer = self.get_serializer(data=request.data, many=True)
+    @action(
+        detail=False,
+        methods=["post"],
+        url_path=r"(?P<project_id>\d+)/bulk-create",
+    )
+    def bulk_create(self, request, project_id=None):
+        serializer = ProjectStageListSerializer(
+            data=request.data,
+            many=True,
+            context=self.get_serializer_context(),
+        )
         serializer.is_valid(raise_exception=True)
-        serializer.save()
-        return Response(serializer.data, status=status.HTTP_201_CREATED)
+        stages = ProjectStageListSerializer.upsert(
+            int(project_id), serializer.validated_data
+        )
+        return Response(
+            ProjectStageListSerializer(stages, many=True).data,
+            status=status.HTTP_201_CREATED,
+        )
+
+    @action(
+        detail=False,
+        methods=["patch"],
+        url_path=r"(?P<project_id>\d+)/bulk-update",
+    )
+    def bulk_update(self, request, project_id=None):
+        serializer = ProjectStageListSerializer(
+            data=request.data,
+            many=True,
+            partial=True,
+            context=self.get_serializer_context(),
+        )
+        serializer.is_valid(raise_exception=True)
+        stages = ProjectStageListSerializer.upsert(
+            int(project_id), serializer.validated_data
+        )
+        return Response(ProjectStageListSerializer(stages, many=True).data)
 
 
 class ProjectStageTemplateViewSet(BaseModelViewSet):

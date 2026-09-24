@@ -1,4 +1,5 @@
 from django.db import models, transaction
+from django.utils import timezone
 
 from app.utils.mixins.models import ModelManager, NameModelMixin
 from project.models import Project, WorkType
@@ -65,6 +66,64 @@ class ProjectStageManager(ModelManager):
             if current_projects:
                 Project.objects.bulk_update(current_projects, ["current_stage"])
         return created
+
+    def bulk_update(self, objs, fields, batch_size=None) -> int:
+        objs = list(objs)
+        fields = list(fields)
+        if not objs or not fields:
+            return 0
+
+        now = timezone.now()
+        if "updated_at" not in fields:
+            fields.append("updated_at")
+        for obj in objs:
+            obj.updated_at = now
+
+        original_flags = [obj.is_active_stage for obj in objs]
+        for obj in objs:
+            if not getattr(obj, "project_id", None):
+                obj.is_active_stage = False
+
+        grouped: dict[int, list[ProjectStage]] = {}
+        for obj in objs:
+            if obj.project_id:
+                grouped.setdefault(obj.project_id, []).append(obj)
+
+        chosen_by_project: dict[int, ProjectStage] = {}
+        for project_id, group in grouped.items():
+            flagged = [obj for obj in group if obj.is_active_stage]
+            if not flagged:
+                continue
+            chosen = min(flagged, key=lambda obj: (obj.ordering or 0,))
+            for obj in group:
+                obj.is_active_stage = obj is chosen
+            chosen_by_project[project_id] = chosen
+
+        if any(
+            obj.is_active_stage != original
+            for obj, original in zip(objs, original_flags)
+        ) and "is_active_stage" not in fields:
+            fields.append("is_active_stage")
+
+        with transaction.atomic():
+            if chosen_by_project:
+                self.filter(
+                    project_id__in=chosen_by_project.keys(),
+                    is_active_stage=True,
+                ).exclude(
+                    pk__in=[obj.pk for obj in chosen_by_project.values()]
+                ).update(is_active_stage=False)
+
+            updated = super().bulk_update(objs, fields, batch_size=batch_size)
+
+            if chosen_by_project:
+                current_projects = []
+                for obj in chosen_by_project.values():
+                    project = Project(pk=obj.project_id)
+                    project.current_stage = obj
+                    current_projects.append(project)
+                Project.objects.bulk_update(current_projects, ["current_stage"])
+        return updated
 
 
 class ProjectStage(NameModelMixin):
