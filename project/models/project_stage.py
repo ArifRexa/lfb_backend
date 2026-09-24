@@ -104,6 +104,11 @@ class ProjectStage(NameModelMixin):
         default=0,
         help_text="Custom stages only: remind owner after N days with no move (0 = don't remind).",
     )
+    start_date = models.DateField(
+        null=True,
+        blank=True,
+        help_text="Start date for this stage.",
+    )
     estimated_at = models.DateField(
         null=True,
         blank=True,
