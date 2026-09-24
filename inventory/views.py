@@ -948,7 +948,9 @@ def _alias_finished_product_ordering(qs):
 class FinishedProductViewSet(BaseModelViewSet, ExportMixin):
     serializer_class = FinishedProductSerializer
     queryset = _alias_finished_product_ordering(
-        FinishedProduct.objects.prefetch_related("inventory_locations")
+        FinishedProduct.objects.select_related("parent", "parent__parent").prefetch_related(
+            "inventory_locations"
+        )
     )
     action_querysets = {
         "list": _alias_finished_product_ordering(FinishedProduct.objects).only(
