@@ -4,6 +4,7 @@ from quoting.views import (
     PricingRuleViewSet,
     ProposalFromFirefliesView,
     ProposalFromMarkdownView,
+    ProposalFromTranscriptURLView,
     ProposalInterviewDetailView,
     ProposalInterviewExtractFromFirefliesView,
     ProposalInterviewSchemaView,
@@ -55,6 +56,11 @@ urlpatterns = [
         "proposals/from-markdown/",
         ProposalFromMarkdownView.as_view(),
         name="proposal-from-markdown",
+    ),
+    path(
+        "proposals/from-transcript-url/",
+        ProposalFromTranscriptURLView.as_view(),
+        name="proposal-from-transcript-url",
     ),
     *router.urls,
     path(

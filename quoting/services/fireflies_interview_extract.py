@@ -375,3 +375,80 @@ def extract_interview_answers_from_transcript_text(transcript_text: str) -> dict
         }
 
     return _extract_answers_from_transcript_block(transcript)
+
+
+def resolve_meeting_from_transcript_url(url: str) -> dict[str, Any]:
+    """
+    Resolve a Fireflies view/share URL to a FirefliesMeeting (DB hit or live API fetch + upsert).
+
+    Returns:
+      {
+        "success": bool,
+        "meeting": FirefliesMeeting | None,
+        "error": str | None,
+      }
+    """
+    from ai_agents.services.fireflies_context_attach import FirefliesContextAttachService
+    from integration.models.fireflies import FirefliesMeeting
+    from integration.services.fireflies_meeting_persistence import (
+        upsert_meeting_from_parsed_data,
+    )
+    from integration.services.fireflies_service import FirefliesService
+
+    normalized_url = (url or "").strip()
+    fireflies_id = FirefliesContextAttachService.parse_fireflies_id_from_url(normalized_url)
+    if not fireflies_id:
+        return {
+            "success": False,
+            "meeting": None,
+            "error": "Could not parse fireflies_id from transcript URL",
+        }
+
+    meeting = FirefliesMeeting.objects.filter(fireflies_id=fireflies_id).first()
+    if meeting:
+        if meeting.meeting_url != normalized_url:
+            meeting.meeting_url = normalized_url
+            meeting.save(update_fields=["meeting_url", "updated_at"])
+        return {"success": True, "meeting": meeting, "error": None}
+
+    raw = FirefliesService.fetch_transcript(fireflies_id)
+    if not raw:
+        return {
+            "success": False,
+            "meeting": None,
+            "error": f"Could not fetch transcript for fireflies_id={fireflies_id}",
+        }
+
+    parsed = FirefliesService.parse_transcript_data(raw)
+    if not parsed.get("meeting_url"):
+        parsed["meeting_url"] = normalized_url
+    meeting, _created = upsert_meeting_from_parsed_data(
+        fireflies_id,
+        parsed,
+        ingestion_source="link_attach",
+    )
+    if meeting.meeting_url != normalized_url:
+        meeting.meeting_url = normalized_url
+        meeting.save(update_fields=["meeting_url", "updated_at"])
+
+    return {"success": True, "meeting": meeting, "error": None}
+
+
+def extract_interview_answers_from_transcript_url(url: str) -> dict[str, Any]:
+    """
+    Resolve a Fireflies transcript URL to a meeting, then LLM-extract interview answers.
+
+    Same response shape as extract_interview_answers_from_meetings.
+    Does not create ProposalInterview or Proposal.
+    """
+    resolved = resolve_meeting_from_transcript_url(url)
+    if not resolved.get("success"):
+        return {
+            "success": False,
+            "error": resolved.get("error") or "Could not resolve transcript URL",
+            "answers": {},
+            "meetings": [],
+        }
+
+    meeting = resolved["meeting"]
+    return extract_interview_answers_from_meetings(meeting_db_ids=[meeting.pk])
