@@ -128,6 +128,7 @@ class ProjectIntakeOverlayTests(TestCase):
             self.assertIn("CLIENT PORTAL SESSION", overlay)
             self.assertIn("Skip Phase 4 client association", overlay)
             self.assertIn("Pickup vs ship-to", overlay)
+            self.assertIn("Design file upload", overlay)
         finally:
             reset_acting_user(token)
 

@@ -515,3 +515,35 @@ class ProposalFromMarkdownSerializer(serializers.Serializer):
                 "Provide quote_id, client_id, or client_email."
             )
         return attrs
+
+
+class ProposalFromTranscriptURLSerializer(serializers.Serializer):
+    """
+    Extract proposal interview answers from a Fireflies view/share URL.
+    Does not create quoting.Proposal or ProposalInterview.
+    """
+
+    url = serializers.URLField(required=True, help_text="Fireflies transcript / view URL")
+
+    def validate_url(self, value: str) -> str:
+        from ai_agents.services.fireflies_context_attach import (
+            FirefliesContextAttachService,
+        )
+        from urllib.parse import urlparse
+
+        normalized = (value or "").strip()
+        if not normalized.startswith(("http://", "https://")):
+            raise serializers.ValidationError("URL must start with http or https.")
+        host = (urlparse(normalized).hostname or "").lower()
+        if not host.endswith("fireflies.ai"):
+            raise serializers.ValidationError(
+                "URL must be a Fireflies view/share link (fireflies.ai)."
+            )
+        fireflies_id = FirefliesContextAttachService.parse_fireflies_id_from_url(
+            normalized
+        )
+        if not fireflies_id:
+            raise serializers.ValidationError(
+                "Could not parse a Fireflies meeting ID from this URL."
+            )
+        return normalized

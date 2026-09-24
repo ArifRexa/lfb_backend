@@ -28,6 +28,37 @@ from ai_agents.schemas.comprehensive_extraction import ComprehensiveProjectExtra
 from ai_agents.observability.invoke import invoke_with_trace
 from project.pdf_branding import LFB_COMPANY_ADDRESS
 
+GENERIC_UPLOAD_PROMPT_MESSAGE = (
+    "Would you like to upload any reference files or images for this project?"
+)
+DESIGN_UPLOAD_PROMPT_MESSAGE = (
+    "Would you like to upload your design file or logo for this project? "
+    "You can skip this step and add files later if you prefer."
+)
+
+
+def build_upload_prompt_payload(
+    project_id: int,
+    *,
+    project_code: Optional[str] = None,
+    client_has_design_file: bool = False,
+) -> dict[str, Any]:
+    """WS upload_prompt payload after project_created."""
+    payload: dict[str, Any] = {
+        "project_id": project_id,
+        "content_type": "project.project",
+        "message": (
+            DESIGN_UPLOAD_PROMPT_MESSAGE
+            if client_has_design_file
+            else GENERIC_UPLOAD_PROMPT_MESSAGE
+        ),
+    }
+    if project_code:
+        payload["project_code"] = project_code
+    if client_has_design_file:
+        payload["purpose"] = "design_artwork"
+    return payload
+
 
 class ProjectCreationService:
     """
@@ -94,6 +125,7 @@ class ProjectCreationService:
             "project_id": project.id,
             "project_code": project.code,
             "project_name": project.name,
+            "client_has_design_file": extracted.client_has_design_file,
         }
 
     # -------------------------------------------------------------------------
@@ -142,6 +174,7 @@ EXTRACT ALL OF THE FOLLOWING (if mentioned):
 
 **Design Details:**
 - style_preferences, target_audience, file_formats_needed
+- client_has_design_file: true if the client said they have a design file, logo, or artwork ready to upload; false if they need you to create the design, said "no file", or did not mention having a file
 
 **Client Information (optional):**
 - client_name: Client's name if mentioned
@@ -170,7 +203,32 @@ For client information, only extract if the user explicitly provided it."""
             phase="llm",
             fast=False,
         )
-        return self._normalize_delivery_fields(extracted)
+        extracted = self._normalize_delivery_fields(extracted)
+        return self._normalize_client_has_design_file(extracted, conversation_text)
+
+    def _normalize_client_has_design_file(
+        self,
+        extracted: ComprehensiveProjectExtraction,
+        conversation_text: str,
+    ) -> ComprehensiveProjectExtraction:
+        """Align design-file flag with explicit client statements in the transcript."""
+        text = conversation_text.lower()
+        if re.search(r"\bno\s+file\b", text):
+            has_file = False
+        elif re.search(r"have a design file", text) or re.search(
+            r"have a logo ready", text
+        ):
+            has_file = True
+        elif re.search(
+            r"(?:have|got)\s+(?:my\s+)?(?:logo|artwork|design)\s+ready", text
+        ) or re.search(r"design file ready", text):
+            has_file = True
+        else:
+            has_file = extracted.client_has_design_file
+
+        if has_file != extracted.client_has_design_file:
+            return extracted.model_copy(update={"client_has_design_file": has_file})
+        return extracted
 
     def _normalize_delivery_fields(
         self, extracted: ComprehensiveProjectExtraction

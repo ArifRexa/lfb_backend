@@ -203,6 +203,15 @@ class ComprehensiveProjectExtraction(BaseModel):
         description="File formats needed (PDF, PNG, AI, SVG, EPS, JPG, etc.)"
     )
 
+    client_has_design_file: bool = Field(
+        default=False,
+        description=(
+            "True if the client said they already have artwork ready to upload "
+            "(e.g. design file, logo file). False if they need LFB to create art, "
+            "said they have no file, or never mentioned having a file."
+        ),
+    )
+
     dimensions_or_size: Optional[str] = Field(
         None,
         description="Physical dimensions or size specifications (e.g., '8.5x11', 'large', '1920x1080px')"
