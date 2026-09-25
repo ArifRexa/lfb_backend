@@ -22,7 +22,7 @@ from rest_framework.parsers import FormParser, MultiPartParser
 from app.utils.views import BaseModelViewSet, ExportMixin
 from purchase_order.filters import OrderFilterSet, OrderVendorServiceFilterSet
 from purchase_order.integrations.ssactivewear import SSActiveWearIntegration
-from purchase_order.models import Order, OrderItem, OrderVendorService
+from purchase_order.models import Order, OrderItem, OrderVendorService, Vendor
 from purchase_order.serializers import OrderSerializer
 from purchase_order.serializers.order import (
     LINE_VENDOR_SERVICES_PREFETCH_TO_ATTR,
@@ -100,9 +100,10 @@ class OrderViewSet(BaseModelViewSet, ExportMixin):
     @extend_schema(
         summary="Extract purchase order items from a vendor PDF",
         description=(
-            "Upload a vendor PDF using vendors_order_items. Extracts the vendor "
-            "name, bill-to address, ship-to address, and product rows. Each "
-            "row includes match_product when its SKU exists in inventory."
+            "Upload a vendor PDF using vendors_order_items. Extracts the "
+            "bill-to address, ship-to address, and product rows. Includes "
+            "vendor when the extracted name matches a Vendor in the database. "
+            "Each row includes match_product when its SKU exists in inventory."
         ),
         request={"multipart/form-data": PurchaseOrderPDFUploadSerializer},
         responses={200: PurchaseOrderPDFExtractionSerializer},
@@ -120,6 +121,7 @@ class OrderViewSet(BaseModelViewSet, ExportMixin):
         )
         from inventory.models import Product
         from inventory.serializers import MiniProductSerializer
+        from purchase_order.serializers.vendor import VendorMiniSerializer
 
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -156,6 +158,18 @@ class OrderViewSet(BaseModelViewSet, ExportMixin):
                 if product
                 else None
             )
+
+        vendor_name = (extraction.pop("vendor_name", None) or "").strip()
+        vendor = (
+            Vendor.objects.filter(name__icontains=vendor_name).first()
+            if vendor_name
+            else None
+        )
+        extraction["vendor"] = (
+            VendorMiniSerializer(vendor, context={"request": request}).data
+            if vendor
+            else None
+        )
 
         return response.Response(extraction)
 
