@@ -10,6 +10,7 @@ from __future__ import annotations
 from ai_agents.services.fireflies_context_matching import (
     FirefliesContextMatchingService,
 )
+from project.models import Project
 
 ACTIONS_WITHOUT_MATCHED_OBJECT = frozenset(
     {
@@ -50,6 +51,15 @@ def _allowed_action_keys(item: dict) -> set[str]:
         for p in (item.get("proposed_actions") or [])
         if p.get("action_key")
     }
+
+
+def _is_notes_project_picker(
+    action_key: str,
+    client_key: tuple[str, str, int] | None,
+) -> bool:
+    if action_key != "add_to_project_notes" or not client_key:
+        return False
+    return client_key[0] == "project" and client_key[1] == "project"
 
 
 def _expected_client_profile_ids(injection, item: dict) -> set[int]:
@@ -97,6 +107,9 @@ def validate_apply_selection(
     server_matched = source_item.get("matched_object")
     client_matched = selection.get("matched_object") or server_matched
     if not client_matched:
+        if action_key == "add_to_project_notes":
+            if FirefliesContextMatchingService.resolve_project(injection, None):
+                return None
         raise ApplyValidationError(
             "matched_object is required for action "
             f"'{action_key}' on item {source_item.get('item_id')}",
@@ -106,17 +119,25 @@ def validate_apply_selection(
     if not client_key:
         raise ApplyValidationError("matched_object is incomplete")
 
-    candidate_keys = _candidate_keys(source_item)
-    server_key = _object_key(server_matched)
+    notes_project_picker = _is_notes_project_picker(action_key, client_key)
 
-    if candidate_keys:
-        if client_key not in candidate_keys:
+    if not notes_project_picker:
+        candidate_keys = _candidate_keys(source_item)
+        server_key = _object_key(server_matched)
+
+        if candidate_keys:
+            if client_key not in candidate_keys:
+                raise ApplyValidationError(
+                    "matched_object is not among server match_candidates for this item",
+                )
+        elif server_key and client_key != server_key:
             raise ApplyValidationError(
-                "matched_object is not among server match_candidates for this item",
+                "matched_object does not match the server-assigned match for this item",
             )
-    elif server_key and client_key != server_key:
+
+    if notes_project_picker and not Project.objects.filter(pk=client_key[2]).exists():
         raise ApplyValidationError(
-            "matched_object does not match the server-assigned match for this item",
+            f"matched_object project {client_key[2]} does not exist",
         )
 
     _validate_matched_object_scope(injection, source_item, client_matched)

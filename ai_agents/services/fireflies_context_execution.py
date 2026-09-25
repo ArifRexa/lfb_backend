@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import logging
 import re
+from html import escape
 
 from django.utils import timezone
 
@@ -16,6 +17,9 @@ from ai_agents.services.badge_actions import apply_option
 from ai_agents.services.fireflies_context_apply_validation import (
     ApplyValidationError,
     validate_apply_selection,
+)
+from ai_agents.services.fireflies_context_matching import (
+    FirefliesContextMatchingService,
 )
 from client.models import Order as ClientOrder
 from integration.models import (
@@ -186,7 +190,12 @@ class FirefliesContextExecutionService:
             "create_upsell_opportunity",
             "skip",
         ):
-            raise ValueError("matched_object required for this action")
+            allows_missing = (
+                action_key == "add_to_project_notes"
+                and FirefliesContextMatchingService.resolve_project(injection, None)
+            )
+            if not allows_missing:
+                raise ValueError("matched_object required for this action")
 
         note_text = cls._build_note(item, injection)
         if cls._is_client_visible_target(matched_object) and VENDOR_COST_PATTERN.search(
@@ -254,8 +263,14 @@ class FirefliesContextExecutionService:
             if not project:
                 raise ValueError("No project for notes")
             project.description = (project.description or "") + f"\n\n{note_text}"
-            project.save(update_fields=["description", "updated_at"])
-            return {"project_id": project.id}
+            brief_html = cls._build_project_brief_note_html(note_text)
+            project.brief = (project.brief or "") + brief_html
+            project.save(update_fields=["description", "brief", "updated_at"])
+            return {
+                "project_id": project.id,
+                "description_changed": True,
+                "brief_changed": True,
+            }
 
         if action_key == "add_to_order_notes":
             order = ClientOrder.objects.get(pk=object_id)
@@ -516,30 +531,11 @@ class FirefliesContextExecutionService:
 
     @classmethod
     def _resolve_project(cls, injection, matched_object: dict | None) -> Project | None:
-        if matched_object:
-            if matched_object.get("content_type") == "project":
-                return Project.objects.filter(pk=matched_object["object_id"]).first()
-            if matched_object.get("content_type") == "task":
-                task = Task.objects.filter(pk=matched_object["object_id"]).first()
-                return task.project if task else None
-        target = injection.target_object
-        if isinstance(target, Project):
-            return target
-        if isinstance(target, Task):
-            return target.project
-        if isinstance(target, ClientOrder):
-            return target.project
-        if isinstance(target, Badge):
-            parent = target.parent_object
-            if isinstance(parent, Project):
-                return parent
-            if isinstance(parent, Task):
-                return parent.project
-        meta = injection.metadata or {}
-        project_id = (meta.get("scope") or {}).get("project_id")
-        if project_id:
-            return Project.objects.filter(pk=project_id).first()
-        return None
+        return FirefliesContextMatchingService.resolve_project(injection, matched_object)
+
+    @classmethod
+    def _build_project_brief_note_html(cls, note_text: str) -> str:
+        return f"<p><strong>Fireflies context</strong><br/>{escape(note_text)}</p>"
 
     @classmethod
     def build_library_search_text(cls, injection) -> str:
