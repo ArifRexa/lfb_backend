@@ -155,6 +155,8 @@ class UserViewSet(BaseModelViewSet):
                 "service_markup_value",
                 "service_markup_type",
                 "revenue_type",
+                "billing_type",
+                "retainer_amount",
                 "company",
                 "is_active"
             )
