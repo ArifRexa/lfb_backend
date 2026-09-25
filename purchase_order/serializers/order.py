@@ -328,7 +328,7 @@ class OrderMiniSerializer(BaseModelSerializer):
 
     class Meta:
         model = Order
-        fields = ["id", "code", "vendor"]
+        fields = ["id", "name", "code", "vendor", "status"]
 
 
 class DraftPOItemSerializer(OrderItemSerializer):
