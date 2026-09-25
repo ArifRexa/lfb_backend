@@ -9,6 +9,7 @@ from client.serializers import (
     OrderItemSerializer as ClientOrderItemSerializer,
 )
 from inventory.models import Location, Product
+from inventory.serializers import MiniProductSerializer
 from inventory.services.locations import add_on_hand
 from inventory.services.reservation import sync_incoming_for_po_items
 from project.serializers.project import ProjectMiniSerializer
@@ -51,9 +52,23 @@ class ExtractedPurchaseOrderItemSerializer(serializers.Serializer):
     qty = serializers.IntegerField(allow_null=True)
     unit_price = serializers.FloatField(allow_null=True)
     total = serializers.FloatField(allow_null=True)
+    match_product = MiniProductSerializer(allow_null=True, read_only=True)
+
+
+class ExtractedPartyAddressSerializer(serializers.Serializer):
+    name = serializers.CharField(allow_null=True)
+    attn = serializers.CharField(allow_null=True)
+    address_line1 = serializers.CharField(allow_null=True)
+    address_line2 = serializers.CharField(allow_null=True)
+    city = serializers.CharField(allow_null=True)
+    state = serializers.CharField(allow_null=True)
+    postal_code = serializers.CharField(allow_null=True)
 
 
 class PurchaseOrderPDFExtractionSerializer(serializers.Serializer):
+    vendor_name = serializers.CharField(allow_null=True)
+    bill_to_address = ExtractedPartyAddressSerializer()
+    ship_to_address = ExtractedPartyAddressSerializer()
     items = ExtractedPurchaseOrderItemSerializer(many=True)
 
 
