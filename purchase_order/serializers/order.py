@@ -53,7 +53,20 @@ class ExtractedPurchaseOrderItemSerializer(serializers.Serializer):
     total = serializers.FloatField(allow_null=True)
 
 
+class ExtractedPartyAddressSerializer(serializers.Serializer):
+    name = serializers.CharField(allow_null=True)
+    attn = serializers.CharField(allow_null=True)
+    address_line1 = serializers.CharField(allow_null=True)
+    address_line2 = serializers.CharField(allow_null=True)
+    city = serializers.CharField(allow_null=True)
+    state = serializers.CharField(allow_null=True)
+    postal_code = serializers.CharField(allow_null=True)
+
+
 class PurchaseOrderPDFExtractionSerializer(serializers.Serializer):
+    vendor_name = serializers.CharField(allow_null=True)
+    bill_to_address = ExtractedPartyAddressSerializer()
+    ship_to_address = ExtractedPartyAddressSerializer()
     items = ExtractedPurchaseOrderItemSerializer(many=True)
 
 

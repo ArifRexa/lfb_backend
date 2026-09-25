@@ -1,6 +1,22 @@
-"""Structured line items extracted from a vendor order PDF."""
+"""Structured header and line items extracted from a vendor order PDF."""
 
 from pydantic import BaseModel, Field, FiniteFloat
+
+
+class ExtractedPartyAddress(BaseModel):
+    name: str | None = Field(
+        description="Company or recipient printed on the Bill To or Ship To label."
+    )
+    attn: str | None = Field(
+        description="Attention line, if printed. Otherwise null."
+    )
+    address_line1: str | None = Field(description="Street address. Otherwise null.")
+    address_line2: str | None = Field(
+        description="Second street line, suite, or unit, if printed. Otherwise null."
+    )
+    city: str | None = Field(description="City. Otherwise null.")
+    state: str | None = Field(description="State or region. Otherwise null.")
+    postal_code: str | None = Field(description="Postal code. Otherwise null.")
 
 
 class VendorOrderItem(BaseModel):
@@ -14,4 +30,16 @@ class VendorOrderItem(BaseModel):
 
 
 class VendorOrderExtraction(BaseModel):
+    vendor_name: str | None = Field(
+        description=(
+            "Selling vendor on the document letterhead, such as S&S Activewear. "
+            "Not the Bill To name, Ship To name, or a payment lockbox."
+        )
+    )
+    bill_to_address: ExtractedPartyAddress = Field(
+        description="Bill To block. Use null for any part that is not printed."
+    )
+    ship_to_address: ExtractedPartyAddress = Field(
+        description="Ship To block. Use null for any part that is not printed."
+    )
     items: list[VendorOrderItem]

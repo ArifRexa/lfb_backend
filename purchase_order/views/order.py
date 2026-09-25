@@ -100,8 +100,9 @@ class OrderViewSet(BaseModelViewSet, ExportMixin):
     @extend_schema(
         summary="Extract purchase order items from a vendor PDF",
         description=(
-            "Upload a vendor PDF using vendors_order_items. Extracts product rows "
-            "only; product matching and purchase order creation are not performed yet."
+            "Upload a vendor PDF using vendors_order_items. Extracts the vendor "
+            "name, bill-to address, ship-to address, and product rows. Product "
+            "matching and purchase order creation are not performed yet."
         ),
         request={"multipart/form-data": PurchaseOrderPDFUploadSerializer},
         responses={200: PurchaseOrderPDFExtractionSerializer},
@@ -132,7 +133,7 @@ class OrderViewSet(BaseModelViewSet, ExportMixin):
 
         uploaded_file = serializer.validated_data["vendors_order_items"]
         try:
-            dataframe = ExtractVendorOrderPDFTool().invoke(
+            extraction = ExtractVendorOrderPDFTool().invoke(
                 {"pdf_content": uploaded_file.read()}
             )
         except VendorOrderExtractionError as exc:
@@ -140,7 +141,7 @@ class OrderViewSet(BaseModelViewSet, ExportMixin):
                 {"detail": str(exc)}, status=status.HTTP_502_BAD_GATEWAY
             )
 
-        return response.Response({"items": dataframe.to_dict(orient="records")})
+        return response.Response(extraction)
 
     @decorators.action(detail=False, methods=["get"], url_path="export/xlsx")
     def export_xlsx(self, request):
