@@ -66,7 +66,7 @@ class ExtractedPartyAddressSerializer(serializers.Serializer):
 
 
 class PurchaseOrderPDFExtractionSerializer(serializers.Serializer):
-    vendor_name = serializers.CharField(allow_null=True)
+    vendor = VendorMiniSerializer(allow_null=True, read_only=True)
     bill_to_address = ExtractedPartyAddressSerializer()
     ship_to_address = ExtractedPartyAddressSerializer()
     items = ExtractedPurchaseOrderItemSerializer(many=True)
