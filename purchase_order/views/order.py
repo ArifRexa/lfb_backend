@@ -101,8 +101,8 @@ class OrderViewSet(BaseModelViewSet, ExportMixin):
         summary="Extract purchase order items from a vendor PDF",
         description=(
             "Upload a vendor PDF using vendors_order_items. Extracts the vendor "
-            "name, bill-to address, ship-to address, and product rows. Product "
-            "matching and purchase order creation are not performed yet."
+            "name, bill-to address, ship-to address, and product rows. Each "
+            "row includes match_product when its SKU exists in inventory."
         ),
         request={"multipart/form-data": PurchaseOrderPDFUploadSerializer},
         responses={200: PurchaseOrderPDFExtractionSerializer},
@@ -118,6 +118,8 @@ class OrderViewSet(BaseModelViewSet, ExportMixin):
             ExtractVendorOrderPDFTool,
             VendorOrderExtractionError,
         )
+        from inventory.models import Product
+        from inventory.serializers import MiniProductSerializer
 
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -139,6 +141,20 @@ class OrderViewSet(BaseModelViewSet, ExportMixin):
         except VendorOrderExtractionError as exc:
             return response.Response(
                 {"detail": str(exc)}, status=status.HTTP_502_BAD_GATEWAY
+            )
+
+        items = extraction.get("items") or []
+        skus = [item["sku"] for item in items if item.get("sku")]
+        products_by_sku = {
+            product.sku: product
+            for product in Product.objects.filter(sku__in=skus)
+        }
+        for item in items:
+            product = products_by_sku.get(item.get("sku"))
+            item["match_product"] = (
+                MiniProductSerializer(product, context={"request": request}).data
+                if product
+                else None
             )
 
         return response.Response(extraction)
