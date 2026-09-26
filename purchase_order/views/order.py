@@ -22,7 +22,7 @@ from rest_framework.parsers import FormParser, MultiPartParser
 from app.utils.views import BaseModelViewSet, ExportMixin
 from purchase_order.filters import OrderFilterSet, OrderVendorServiceFilterSet
 from purchase_order.integrations.ssactivewear import SSActiveWearIntegration
-from purchase_order.models import Order, OrderItem, OrderVendorService
+from purchase_order.models import Order, OrderItem, OrderVendorService, Vendor
 from purchase_order.serializers import OrderSerializer
 from purchase_order.serializers.order import (
     LINE_VENDOR_SERVICES_PREFETCH_TO_ATTR,
@@ -100,8 +100,10 @@ class OrderViewSet(BaseModelViewSet, ExportMixin):
     @extend_schema(
         summary="Extract purchase order items from a vendor PDF",
         description=(
-            "Upload a vendor PDF using vendors_order_items. Extracts product rows "
-            "only; product matching and purchase order creation are not performed yet."
+            "Upload a vendor PDF using vendors_order_items. Extracts the "
+            "bill-to address, ship-to address, and product rows. Includes "
+            "vendor when the extracted name matches a Vendor in the database. "
+            "Each row includes match_product when its SKU exists in inventory."
         ),
         request={"multipart/form-data": PurchaseOrderPDFUploadSerializer},
         responses={200: PurchaseOrderPDFExtractionSerializer},
@@ -117,6 +119,9 @@ class OrderViewSet(BaseModelViewSet, ExportMixin):
             ExtractVendorOrderPDFTool,
             VendorOrderExtractionError,
         )
+        from inventory.models import Product
+        from inventory.serializers import MiniProductSerializer
+        from purchase_order.serializers.vendor import VendorMiniSerializer
 
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -132,7 +137,7 @@ class OrderViewSet(BaseModelViewSet, ExportMixin):
 
         uploaded_file = serializer.validated_data["vendors_order_items"]
         try:
-            dataframe = ExtractVendorOrderPDFTool().invoke(
+            extraction = ExtractVendorOrderPDFTool().invoke(
                 {"pdf_content": uploaded_file.read()}
             )
         except VendorOrderExtractionError as exc:
@@ -140,7 +145,33 @@ class OrderViewSet(BaseModelViewSet, ExportMixin):
                 {"detail": str(exc)}, status=status.HTTP_502_BAD_GATEWAY
             )
 
-        return response.Response({"items": dataframe.to_dict(orient="records")})
+        items = extraction.get("items") or []
+        skus = [item["sku"] for item in items if item.get("sku")]
+        products_by_sku = {
+            product.sku: product
+            for product in Product.objects.filter(sku__in=skus)
+        }
+        for item in items:
+            product = products_by_sku.get(item.get("sku"))
+            item["match_product"] = (
+                MiniProductSerializer(product, context={"request": request}).data
+                if product
+                else None
+            )
+
+        vendor_name = (extraction.pop("vendor_name", None) or "").strip()
+        vendor = (
+            Vendor.objects.filter(name__icontains=vendor_name).first()
+            if vendor_name
+            else None
+        )
+        extraction["vendor"] = (
+            VendorMiniSerializer(vendor, context={"request": request}).data
+            if vendor
+            else None
+        )
+
+        return response.Response(extraction)
 
     @decorators.action(detail=False, methods=["get"], url_path="export/xlsx")
     def export_xlsx(self, request):

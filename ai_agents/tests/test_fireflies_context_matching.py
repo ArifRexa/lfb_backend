@@ -14,7 +14,10 @@ from django.contrib.contenttypes.models import ContentType
 from django.test import TestCase
 
 from ai_agents.services.fireflies_context_actions import FirefliesContextActionProposalService
-from ai_agents.services.fireflies_context_matching import FirefliesContextMatchingService
+from ai_agents.services.fireflies_context_matching import (
+    FirefliesContextMatchingService,
+    entity_type_label_for,
+)
 from integration.models import (
     FirefliesContextInjection,
     FirefliesContextInjectionStatus,
@@ -98,6 +101,26 @@ class FirefliesContextMatchingTests(TestCase):
         top = item.get("matched_object")
         if top:
             self.assertGreaterEqual(top["confidence"], 0.0)
+
+    def test_match_candidates_include_entity_type_label(self):
+        FirefliesContextMatchingService.enrich_injection_items(self.injection)
+        self.injection.refresh_from_db()
+        item = self.injection.extracted_items[0]
+        for candidate in item["match_candidates"]:
+            self.assertEqual(
+                candidate["entity_type_label"],
+                entity_type_label_for(
+                    candidate["app_label"],
+                    candidate["content_type"],
+                ),
+            )
+        matched = item.get("matched_object")
+        if matched:
+            self.assertIn("entity_type_label", matched)
+            self.assertEqual(
+                matched["entity_type_label"],
+                entity_type_label_for(matched["app_label"], matched["content_type"]),
+            )
 
     def test_action_proposals_include_skip(self):
         FirefliesContextMatchingService.enrich_injection_items(self.injection)
