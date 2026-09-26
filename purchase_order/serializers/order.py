@@ -141,9 +141,12 @@ class OrderItemSerializer(BaseModelSerializer):
             ]
             services.sort(key=lambda s: (s.ordering, s.id))
             return OrderVendorServiceSerializer(services, many=True).data
-        qs = obj.client_order_item.linked_services.filter(
-            order_id=obj.order_id
-        ).order_by("ordering", "id")
+        if obj.client_order_item:
+            qs = obj.client_order_item.linked_services.filter(
+                order_id=obj.order_id
+            ).order_by("ordering", "id")
+        else:
+            qs = OrderVendorService.objects.none()
         return OrderVendorServiceSerializer(qs, many=True).data
 
     @property
