@@ -103,8 +103,8 @@ class OrderViewSet(BaseModelViewSet, ExportMixin):
             "Upload a vendor PDF using vendors_order_items. Extracts the "
             "PO as a string, bill-to address, ship-to address, and product "
             "rows. Includes vendor when the extracted "
-            "name matches a Vendor in the database. Each row includes product "
-            "when its SKU exists in inventory."
+            "name matches a Vendor in the database. Each row includes "
+            "matched_product when its SKU exists in inventory."
         ),
         request={"multipart/form-data": PurchaseOrderPDFUploadSerializer},
         responses={200: PurchaseOrderPDFExtractionSerializer},
@@ -154,7 +154,7 @@ class OrderViewSet(BaseModelViewSet, ExportMixin):
         }
         for item in items:
             product = products_by_sku.get(item.get("sku"))
-            item["product"] = (
+            item["matched_product"] = (
                 MiniProductSerializer(product, context={"request": request}).data
                 if product
                 else None

@@ -52,7 +52,7 @@ class ExtractedPurchaseOrderItemSerializer(serializers.Serializer):
     qty = serializers.IntegerField(allow_null=True)
     unit_price = serializers.FloatField(allow_null=True)
     total = serializers.FloatField(allow_null=True)
-    product = MiniProductSerializer(allow_null=True, read_only=True)
+    matched_product = MiniProductSerializer(allow_null=True, read_only=True)
 
 
 class ExtractedPartyAddressSerializer(serializers.Serializer):
