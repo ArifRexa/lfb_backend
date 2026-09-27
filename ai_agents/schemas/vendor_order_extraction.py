@@ -42,4 +42,10 @@ class VendorOrderExtraction(BaseModel):
     ship_to_address: ExtractedPartyAddress = Field(
         description="Ship To block. Use null for any part that is not printed."
     )
+    po: str | None = Field(
+        description=(
+            "Printed PO field as one string of characters. Keep spaces and "
+            "letters. Use null when no PO is printed."
+        )
+    )
     items: list[VendorOrderItem]
