@@ -52,7 +52,7 @@ class ExtractedPurchaseOrderItemSerializer(serializers.Serializer):
     qty = serializers.IntegerField(allow_null=True)
     unit_price = serializers.FloatField(allow_null=True)
     total = serializers.FloatField(allow_null=True)
-    match_product = MiniProductSerializer(allow_null=True, read_only=True)
+    product = MiniProductSerializer(allow_null=True, read_only=True)
 
 
 class ExtractedPartyAddressSerializer(serializers.Serializer):
@@ -67,6 +67,7 @@ class ExtractedPartyAddressSerializer(serializers.Serializer):
 
 class PurchaseOrderPDFExtractionSerializer(serializers.Serializer):
     vendor = VendorMiniSerializer(allow_null=True, read_only=True)
+    po = serializers.CharField(allow_null=True)
     bill_to_address = ExtractedPartyAddressSerializer()
     ship_to_address = ExtractedPartyAddressSerializer()
     items = ExtractedPurchaseOrderItemSerializer(many=True)
