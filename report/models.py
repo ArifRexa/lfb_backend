@@ -42,7 +42,12 @@ class WeeklyStatusReportItem(ModelMixin):
     report = models.ForeignKey(
         "report.WeeklyStatusReport", on_delete=models.CASCADE, related_name="items"
     )
-    task = models.ForeignKey("project.task", on_delete=models.CASCADE)
+    task = models.ForeignKey(
+        "project.task",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+    )
     comment = models.TextField(default="")
     client = models.ForeignKey("user.ClientUser", on_delete=models.CASCADE)
     section = models.CharField(
