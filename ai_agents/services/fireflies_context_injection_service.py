@@ -6,6 +6,9 @@ from __future__ import annotations
 
 from django.db.models import Count
 
+from ai_agents.services.fireflies_context_item_order import (
+    sort_extracted_items_newest_first,
+)
 from integration.models import (
     FirefliesContextInjection,
     FirefliesContextInjectionStatus,
@@ -199,17 +202,18 @@ class FirefliesContextInjectionService:
         for key in ("current_target", "sibling", "unmatched"):
             if not buckets[key]:
                 continue
+            bucket_items = sort_extracted_items_newest_first(buckets[key])
             label = cls.GROUP_LABELS[key]
             header = label
-            if key == "sibling" and buckets[key]:
-                first = buckets[key][0].get("matched_object")
+            if key == "sibling" and bucket_items:
+                first = bucket_items[0].get("matched_object")
                 if first:
                     header = first.get("display_name") or label
             result.append(
                 {
                     "routing_group": key,
                     "header": header,
-                    "items": buckets[key],
+                    "items": bucket_items,
                 },
             )
         return result
@@ -249,17 +253,18 @@ class FirefliesContextInjectionService:
             for routing_key in ("current_target", "sibling", "unmatched"):
                 if not buckets[routing_key]:
                     continue
+                bucket_items = sort_extracted_items_newest_first(buckets[routing_key])
                 label = cls.GROUP_LABELS[routing_key]
                 header = label
-                if routing_key == "sibling" and buckets[routing_key]:
-                    first = buckets[routing_key][0].get("matched_object")
+                if routing_key == "sibling" and bucket_items:
+                    first = bucket_items[0].get("matched_object")
                     if first:
                         header = first.get("display_name") or label
                 grouped_items.append(
                     {
                         "routing_group": routing_key,
                         "header": header,
-                        "items": buckets[routing_key],
+                        "items": bucket_items,
                     },
                 )
 

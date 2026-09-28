@@ -12,6 +12,7 @@ from project.filters import WorkloadFilterSet
 from project.serializers.workload import (
     SwimlaneQuerySerializer,
     WorkloadAnalyzeRequestSerializer,
+    WorkloadAnalyzeResponseSerializer,
 )
 from project.serializers.workload_apply import WorkloadApplyRecommendationSerializer
 from project.serializers.workload_reassign import WorkloadReassignSerializer
@@ -194,15 +195,19 @@ class WorkloadViewSet(BaseModelViewSet):
 
         users = list(self.filter_queryset(self.get_swimlane_users_queryset()))
 
+        payload = analyze_workload_sensitivity(
+            users=users,
+            period_start=params["start_date"],
+            period_end=params["end_date"],
+            target_utilization_pct=params["target_utilization_pct"],
+            include_pipeline=params.get("include_pipeline", False),
+            include_tentative=params.get("include_tentative", True),
+        )
         return Response(
-            analyze_workload_sensitivity(
-                users=users,
-                period_start=params["start_date"],
-                period_end=params["end_date"],
-                target_utilization_pct=params["target_utilization_pct"],
-                include_pipeline=params.get("include_pipeline", False),
-                include_tentative=params.get("include_tentative", True),
-            )
+            WorkloadAnalyzeResponseSerializer(
+                payload,
+                context={"users_by_id": {u.pk: u for u in users}},
+            ).data
         )
 
     @extend_schema(
