@@ -25,8 +25,8 @@ class ExtractVendorOrderPDFInput(BaseModel):
 class ExtractVendorOrderPDFTool(BaseTool):
     name: str = "extract_vendor_order_pdf"
     description: str = (
-        "Extract vendor name, bill-to address, ship-to address, and product line "
-        "items from vendor PDFs, including S&S Activewear."
+        "Extract vendor name, PO, bill-to address, ship-to address, and "
+        "product line items from vendor PDFs, including S&S Activewear."
     )
     args_schema: type[BaseModel] = ExtractVendorOrderPDFInput
 
@@ -46,6 +46,12 @@ class ExtractVendorOrderPDFTool(BaseTool):
                     "Set vendor_name to the selling company on the letterhead. "
                     "Do not use the Bill To name, Ship To name, or a remittance "
                     "lockbox as the vendor. "
+                    "Set po to the printed PO field as one string of characters, "
+                    "never as a number or a list. Keep the full printed text, "
+                    "including spaces and letters. Example: PO "
+                    "'3962 3963 SGISVGryph' stays '3962 3963 SGISVGryph'. Do "
+                    "not use the invoice number, vendor order number, or "
+                    "account number. Use null when no PO is printed. "
                     "Set bill_to_address from the Bill To block and ship_to_address "
                     "from the Ship To block. Split each into name, attn, "
                     "address_line1, address_line2, city, state, and postal_code. "
@@ -101,8 +107,10 @@ class ExtractVendorOrderPDFTool(BaseTool):
             )
 
         parsed = result.output_parsed
+        po = (parsed.po or "").strip() or None
         return {
             "vendor_name": parsed.vendor_name,
+            "po": po,
             "bill_to_address": parsed.bill_to_address.model_dump(),
             "ship_to_address": parsed.ship_to_address.model_dump(),
             "items": [item.model_dump() for item in parsed.items],

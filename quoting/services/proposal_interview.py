@@ -5,7 +5,8 @@ Proposal interview service — validation, section generation, proposal creation
 from __future__ import annotations
 
 import logging
-from typing import Any
+from decimal import Decimal
+from typing import Any, Optional
 
 from django.db import transaction
 
@@ -21,6 +22,7 @@ from quoting.models import (
     ProposalTemplate,
     Quote,
 )
+from quoting.services.billing_terms import build_terms_body
 
 logger = logging.getLogger(__name__)
 
@@ -259,6 +261,39 @@ def to_sections_array(generated: Any) -> list[dict[str, Any]]:
     return out
 
 
+def _resolve_quote_total(quote_id: int | None) -> Optional[Decimal]:
+    if not quote_id:
+        return None
+    try:
+        return Quote.objects.only("total").get(id=quote_id).total
+    except Quote.DoesNotExist:
+        return None
+
+
+def _terms_section_from_answers(
+    answers: dict[str, Any],
+    *,
+    client_name: str,
+    quote_total: Optional[Decimal] = None,
+) -> dict[str, str]:
+    billing = answers.get("billing_model") or ""
+    body = build_terms_body(
+        billing,
+        client_name=client_name,
+        quote_total=quote_total,
+    )
+    if body:
+        return {"body": body}
+    terms_parts = [
+        "Assumptions: timely feedback, access to required accounts/assets, and a single consolidated revision round unless otherwise noted.",
+        "Out-of-scope work is billed separately after written confirmation.",
+        f"Billing model for this proposal: {str(billing).replace('_', ' ') or 'to be confirmed before kickoff'}.",
+        "This proposal remains valid through the expiry date on the proposal record. "
+        "Preliminary creative remains LFB property until final delivery and payment.",
+    ]
+    return {"body": "\n\n".join(terms_parts)}
+
+
 def build_sections_from_answers(
     answers: dict[str, Any],
     *,
@@ -266,6 +301,7 @@ def build_sections_from_answers(
     contact_name: str,
     title: str = "",
     primary_type: str = "",
+    quote_total: Optional[Decimal] = None,
 ) -> dict[str, dict[str, Any]]:
     """Deterministic answer-driven fallback using structured section payloads."""
     problem = (answers.get("client_problem") or "").strip()
@@ -380,18 +416,6 @@ def build_sections_from_answers(
             + ("..." if len(problem) > 400 else "")
         )
 
-    terms_parts = [
-        "Assumptions: timely feedback, access to required accounts/assets, and a single consolidated revision round unless otherwise noted.",
-        "Out-of-scope work is billed separately after written confirmation.",
-        f"Billing model for this proposal: {billing.replace('_', ' ') or 'to be confirmed before kickoff'}.",
-    ]
-    if "retainer" in str(billing).lower():
-        terms_parts.append("Retainer hours are use-it-or-lose-it within the billing period; unused hours do not roll over.")
-    terms_parts.append(
-        "This proposal remains valid through the expiry date on the proposal record. "
-        "Preliminary creative remains LFB property until final delivery and payment."
-    )
-
     return {
         "personal_letter": {"body": "\n\n".join(letter_bits)},
         "context": {"body": "\n\n".join(p for p in context_parts if p)},
@@ -399,7 +423,11 @@ def build_sections_from_answers(
         "approach": {"body": "\n\n".join(p for p in approach_parts if p)},
         "scope_of_work": {"included": deliverables, "excluded": exclusions},
         "timeline": _timeline_content_from_answers(answers.get("timeline")),
-        "terms": {"body": "\n\n".join(terms_parts)},
+        "terms": _terms_section_from_answers(
+            answers,
+            client_name=client_name,
+            quote_total=quote_total,
+        ),
     }
 
 
@@ -417,6 +445,7 @@ def _merge_sections_with_answers(
     contact_name: str,
     title: str = "",
     primary_type: str = "",
+    quote_total: Optional[Decimal] = None,
 ) -> dict[str, dict[str, Any]]:
     fallback = build_sections_from_answers(
         answers,
@@ -424,9 +453,19 @@ def _merge_sections_with_answers(
         contact_name=contact_name,
         title=title,
         primary_type=primary_type,
+        quote_total=quote_total,
     )
     merged = dict(fallback)
     merged.update(llm_sections)
+    billing = (answers.get("billing_model") or "").strip()
+    if billing:
+        body = build_terms_body(
+            billing,
+            client_name=client_name,
+            quote_total=quote_total,
+        )
+        if body:
+            merged["terms"] = {"body": body}
     return merged
 
 
@@ -481,6 +520,7 @@ def generate_sections_for_interview(interview: ProposalInterview) -> dict[str, A
         )
 
     llm_sections = _extract_sections(result.get("sections"))
+    quote_total = _resolve_quote_total(interview.quote_id)
     sections = _merge_sections_with_answers(
         llm_sections,
         answers,
@@ -488,6 +528,7 @@ def generate_sections_for_interview(interview: ProposalInterview) -> dict[str, A
         contact_name=contact_name,
         title=interview.title or "",
         primary_type=interview.primary_type or "",
+        quote_total=quote_total,
     )
     interview.generated_sections = sections
     interview.save(update_fields=["generated_sections", "updated_at"])
@@ -498,8 +539,7 @@ def generate_sections_for_interview(interview: ProposalInterview) -> dict[str, A
 
         _cache_sections(
             interview.quote_id,
-            result.get("sections_text")
-            or {k: _section_content_to_text(k, v) for k, v in sections.items()},
+            {k: _section_content_to_text(k, v) for k, v in sections.items()},
         )
 
     section_previews = {
@@ -613,6 +653,7 @@ def _build_injection_tokens(
         contact_name=contact_name,
         title=interview.title or "",
         primary_type=interview.primary_type or "",
+        quote_total=_resolve_quote_total(interview.quote_id),
     )
     for key in SECTION_KEYS:
         section_text = _section_content_to_text(key, merged_sections.get(key))
