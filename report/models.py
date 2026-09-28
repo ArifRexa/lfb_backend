@@ -23,7 +23,7 @@ class WeeklyStatusReport(ModelMixin):
             ("rejected", "Rejected"),
         ),
     )
-    contributing_factors = models.JSONField(default=dict)
+    contributing_factors = models.JSONField(default=dict, blank=True)
 
     @staticmethod
     def generate_weekly_status_report(
