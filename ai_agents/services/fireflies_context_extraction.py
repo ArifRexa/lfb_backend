@@ -14,6 +14,7 @@ import uuid
 from django.utils import timezone
 
 from ai_agents.constants import ActionTypeChoices
+from ai_agents.services.fireflies_context_item_order import parse_display_timestamp
 from ai_agents.services.fireflies_context_prompts import (
     get_extraction_prompt_for_object,
 )
@@ -335,18 +336,32 @@ class FirefliesContextExtractionService:
         return result
 
     @classmethod
+    def _normalize_timestamp_seconds(cls, raw: dict, timestamp: str) -> int | None:
+        value = raw.get("timestamp_seconds")
+        if value is not None and value != "":
+            try:
+                seconds = int(float(value))
+            except (TypeError, ValueError):
+                seconds = None
+            else:
+                if seconds >= 0:
+                    return seconds
+        return parse_display_timestamp(timestamp)
+
+    @classmethod
     def _normalize_item(cls, raw: dict) -> dict:
         action_type = str(raw.get("action_type") or "information").lower()
         if action_type not in ACTION_TYPES:
             action_type = "information"
         confidence = float(raw.get("extraction_confidence", 0.7))
         confidence = max(0.0, min(1.0, confidence))
+        timestamp = str(raw.get("timestamp") or "").strip()
         return {
             "item_id": str(uuid.uuid4()),
             "statement": str(raw.get("statement") or "").strip(),
             "speaker": str(raw.get("speaker") or "").strip(),
-            "timestamp": str(raw.get("timestamp") or "").strip(),
-            "timestamp_seconds": raw.get("timestamp_seconds"),
+            "timestamp": timestamp,
+            "timestamp_seconds": cls._normalize_timestamp_seconds(raw, timestamp),
             "action_type": action_type,
             "reference_text": str(raw.get("reference_text") or "").strip(),
             "extraction_confidence": confidence,
