@@ -29,9 +29,10 @@ class GetAttentionItemsTool(BaseTool):
 
     name: str = "get_attention_items"
     description: str = """
-    "What needs attention today?" — returns overdue tasks, late shipments,
-    pending approvals, unreceived POs, and blocked projects.
-    Read-only.
+    "What needs attention today?" — returns overdue tasks, blocked items,
+    tasks due today, dashboard awaiting-approval PROJECTS (status=pending;
+    same as CEO "Awaiting approvals" widget), and PM task approvals
+    (tasks_awaiting_pm_approval). Read-only.
     """
     args_schema: Type[BaseModel] = GetAttentionItemsInput
 
@@ -43,8 +44,12 @@ class GetAttentionItemsTool(BaseTool):
 
     def _get_sync(self, user_id: Optional[int]) -> Dict[str, Any]:
         from django.utils import timezone
-        from project.models import Task, Project
+        from ai_agents.tools._scope import get_acting_user
         from project.constants import TaskStatusChoices
+        from project.models import Task
+        from project.services.dashboard_pending_projects import (
+            pending_projects_for_dashboard,
+        )
 
         today = timezone.now().date()
         result = {}
@@ -107,11 +112,16 @@ class GetAttentionItemsTool(BaseTool):
             })
         result["due_today"] = {"count": due_today_qs.count(), "items": due_today}
 
-        # 4. Pending approval tasks (awaiting_approval status)
-        pending_qs = Task.objects.select_related("project").filter(
+        acting_user = get_acting_user()
+        result["awaiting_approval_projects"] = pending_projects_for_dashboard(
+            acting_user
+        )
+
+        # PM workflow: tasks in awaiting_approval (not dashboard widget count)
+        pm_pending_qs = Task.objects.select_related("project").filter(
             status=TaskStatusChoices.AWAITING_APPROVAL
         )
-        result["pending_approvals"] = {"count": pending_qs.count()}
+        result["tasks_awaiting_pm_approval"] = {"count": pm_pending_qs.count()}
 
         return result
 
