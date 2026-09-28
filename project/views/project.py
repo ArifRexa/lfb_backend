@@ -274,7 +274,13 @@ class ProjectViewSet(BaseModelViewSet, ExportMixin):
                 distinct=True,
             ),
             revenue=Coalesce(
-                Sum("invoices__total_amount"),
+                Sum(
+                    "invoices__total_amount",
+                    filter=Q(
+                        invoices__bill_date__month=timezone.now().month,
+                        invoices__bill_date__year=timezone.now().year,
+                    ),
+                ),
                 Value(0),
                 output_field=DecimalField(max_digits=16, decimal_places=3),
             ),
