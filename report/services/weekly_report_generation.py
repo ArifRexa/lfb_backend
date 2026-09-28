@@ -219,7 +219,7 @@ def build_weekly_report_from_shipments(report: WeeklyStatusReport):
         if not best or client is None:
             continue
         status, value = best
-        label = shipment.tracking_number or f"Shipment {shipment.pk}"
+        label = "Shipment" + (shipment.tracking_number or f"SHP-{shipment.pk}")
         items.append(
             _item(
                 report,
