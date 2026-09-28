@@ -14,11 +14,7 @@ from report.serializers.weekly_status_report import (
 
 class WeeklyStatusReportViewSet(BaseModelViewSet):
     filterset_class = WeeklyStatusReportFilter
-    queryset = WeeklyStatusReport.objects.prefetch_related(
-        "items",
-        "items__task",
-        "items__content_type",
-    )
+    queryset = WeeklyStatusReport.objects.all()
     serializer_class = WeeklyStatusReportSerializer
 
 
