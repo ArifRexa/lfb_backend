@@ -615,6 +615,15 @@ class ProductVariantOnlyMiniSerializer(ClientProductNameSerializer):
         fields = ["id", "name", "display_name", "sku", "image", "unit_weight", "color"]
 
 
+class ProductVariantWithParentMiniSerializer(ProductVariantOnlyMiniSerializer):
+    representor_serializers = {
+        "parent": ProductVariantOnlyMiniSerializer,
+    }
+
+    class Meta(ProductVariantOnlyMiniSerializer.Meta):
+        fields = [*ProductVariantOnlyMiniSerializer.Meta.fields, "parent"]
+
+
 class ListFinishedProductSerializer(ProductVariantOnlyMiniSerializer):
     @property
     def representor_serializers(self):
@@ -656,7 +665,7 @@ class FinishedProductSerializer(ProductVariantSerializer):
         from client.serializers import CompanySerializer
 
         return {
-            "parent": ProductVariantOnlyMiniSerializer,
+            "parent": ProductVariantWithParentMiniSerializer,
             "client": InventoryClientSerializer,
             "company": CompanySerializer,
         }

@@ -9,6 +9,7 @@ from client.serializers import (
     OrderItemSerializer as ClientOrderItemSerializer,
 )
 from inventory.models import Location, Product
+from inventory.serializers import MiniProductSerializer
 from inventory.services.locations import add_on_hand
 from inventory.services.reservation import sync_incoming_for_po_items
 from project.serializers.project import ProjectMiniSerializer
@@ -25,6 +26,51 @@ from user.serializers.address import AddressSerializer
 
 # Matches Prefetch(..., to_attr=...) on OrderViewSet for line-level vendor services.
 LINE_VENDOR_SERVICES_PREFETCH_TO_ATTR = "_prefetched_line_vendor_services"
+
+
+class PurchaseOrderPDFUploadSerializer(serializers.Serializer):
+    vendors_order_items = serializers.FileField(
+        help_text="Vendor order PDF (up to 20 MB). Any filename is accepted."
+    )
+
+    def validate_vendors_order_items(self, value):
+        if value.size > 20 * 1024 * 1024:
+            raise serializers.ValidationError("The PDF must be 20 MB or smaller.")
+        value.seek(0)
+        header = value.read(5)
+        value.seek(0)
+        if header != b"%PDF-":
+            raise serializers.ValidationError("Upload a PDF file.")
+        return value
+
+
+class ExtractedPurchaseOrderItemSerializer(serializers.Serializer):
+    sku = serializers.CharField(allow_null=True)
+    product_name = serializers.CharField(allow_null=True)
+    color = serializers.CharField(allow_null=True)
+    variant_name = serializers.CharField(allow_null=True)
+    qty = serializers.IntegerField(allow_null=True)
+    unit_price = serializers.FloatField(allow_null=True)
+    total = serializers.FloatField(allow_null=True)
+    matched_product = MiniProductSerializer(allow_null=True, read_only=True)
+
+
+class ExtractedPartyAddressSerializer(serializers.Serializer):
+    name = serializers.CharField(allow_null=True)
+    attn = serializers.CharField(allow_null=True)
+    address_line1 = serializers.CharField(allow_null=True)
+    address_line2 = serializers.CharField(allow_null=True)
+    city = serializers.CharField(allow_null=True)
+    state = serializers.CharField(allow_null=True)
+    postal_code = serializers.CharField(allow_null=True)
+
+
+class PurchaseOrderPDFExtractionSerializer(serializers.Serializer):
+    vendor = VendorMiniSerializer(allow_null=True, read_only=True)
+    po = serializers.CharField(allow_null=True)
+    bill_to_address = ExtractedPartyAddressSerializer()
+    ship_to_address = ExtractedPartyAddressSerializer()
+    items = ExtractedPurchaseOrderItemSerializer(many=True)
 
 
 class ListOrderSerializer(BaseModelSerializer):
@@ -96,9 +142,12 @@ class OrderItemSerializer(BaseModelSerializer):
             ]
             services.sort(key=lambda s: (s.ordering, s.id))
             return OrderVendorServiceSerializer(services, many=True).data
-        qs = obj.client_order_item.linked_services.filter(
-            order_id=obj.order_id
-        ).order_by("ordering", "id")
+        if obj.client_order_item:
+            qs = obj.client_order_item.linked_services.filter(
+                order_id=obj.order_id
+            ).order_by("ordering", "id")
+        else:
+            qs = OrderVendorService.objects.none()
         return OrderVendorServiceSerializer(qs, many=True).data
 
     @property
@@ -298,7 +347,7 @@ class OrderMiniSerializer(BaseModelSerializer):
 
     class Meta:
         model = Order
-        fields = ["id", "code", "vendor"]
+        fields = ["id", "name", "code", "vendor", "status"]
 
 
 class DraftPOItemSerializer(OrderItemSerializer):

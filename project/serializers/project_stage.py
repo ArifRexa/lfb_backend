@@ -5,17 +5,63 @@ from app.utils.serializers import BaseModelSerializer
 from project.models import ProjectStage, ProjectStageTemplate
 
 
-class ProjectStageListSerializer(serializers.ListSerializer):
+class ProjectStageListSerializer(BaseModelSerializer):
+    id = serializers.IntegerField(required=False)
+
+    class Meta:
+        model = ProjectStage
+        fields = "__all__"
+        read_only_fields = ["created_at", "updated_at"]
+        validators = []
+
+    @classmethod
     @transaction.atomic
-    def create(self, validated_data):
-        stages = [ProjectStage(**item) for item in validated_data]
-        return ProjectStage.objects.bulk_create(stages)
+    def upsert(cls, project_id, items_data) -> list[ProjectStage]:
+        existing = ProjectStage.objects.filter(project_id=project_id).in_bulk()
+        to_update = []
+        to_create = []
+        fields = set()
+        result = []
+
+        for data in items_data:
+            name = (data.get("name") or "").strip()
+            pk = data.get("id")
+            if existing_item := existing.pop(pk, None):
+                for key, value in data.items():
+                    if key in ("id", "project"):
+                        continue
+                    setattr(existing_item, key, value)
+                    fields.add(key)
+                to_update.append(existing_item)
+                result.append(("update", existing_item))
+            elif name:
+                payload = {
+                    key: value
+                    for key, value in data.items()
+                    if key not in ("id", "project")
+                }
+                stage = ProjectStage(**payload, project_id=project_id)
+                to_create.append(stage)
+                result.append(("create", stage))
+
+        if existing:
+            ProjectStage.objects.filter(pk__in=existing.keys()).delete()
+
+        created = (
+            ProjectStage.objects.bulk_create(to_create) if to_create else []
+        )
+        if to_update and fields:
+            ProjectStage.objects.bulk_update(to_update, list(fields))
+
+        created_iter = iter(created)
+        return [
+            next(created_iter) if kind == "create" else obj for kind, obj in result
+        ]
 
 
 class ProjectStageSerializer(BaseModelSerializer):
     class Meta:
         model = ProjectStage
-        list_serializer_class = ProjectStageListSerializer
         fields = "__all__"
         read_only_fields = ["id", "created_at", "updated_at"]
 

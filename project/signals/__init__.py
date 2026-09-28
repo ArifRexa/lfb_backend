@@ -99,6 +99,7 @@ def add_task_status_tracking(sender, instance: Task, created, *args, **kwargs):
         or instance._old_status != instance.status
         or instance._old_assignee != instance.assignee
         or instance._old_due_at != instance.due_at
+        or instance._old_is_billable != instance.is_billable
     ):
         task_tracking = TaskStatusTracking(
             task=instance,
@@ -108,6 +109,8 @@ def add_task_status_tracking(sender, instance: Task, created, *args, **kwargs):
             new_assignee=instance.assignee,
             old_due_at=instance._old_due_at,
             new_due_at=instance.due_at,
+            old_is_billable=instance._old_is_billable,
+            new_is_billable=instance.is_billable,
             comment=getattr(instance, "_blocking_reason", "") or "",
         )
         task_tracking.save()
