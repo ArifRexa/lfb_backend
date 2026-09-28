@@ -27,6 +27,9 @@ from project.permissions import has_task_status_change_permission
 from project.serializers.project import ProjectMiniSerializer
 from project.serializers.section import SectionSerializer
 from project.services import task_recurrence as recurrence_service
+from purchase_order.serializers.order import (
+    OrderMiniSerializer as PurchaseOrderMiniSerializer,
+)
 from user.constants import UserRoleChoices
 from user.models import User
 from user.serializers import UserBasicInfoSerializer
@@ -47,6 +50,7 @@ class TaskRevisionSerializer(BaseModelSerializer):
             "project",
         ]
         read_only_fields = [
+            "draft_at",
             "awaiting_approval_at",
             "pending_at",
             "in_progress_at",
@@ -156,6 +160,7 @@ class ClientWiseTaskSerializer(BaseModelSerializer):
 
 class TaskSerializer(BaseModelSerializer):
     shipments = ShipmentMiniSerializer(many=True, read_only=True)
+    purchase_orders = PurchaseOrderMiniSerializer(many=True, read_only=True)
 
     @property
     def representor_serializers(self):
@@ -206,6 +211,7 @@ class TaskSerializer(BaseModelSerializer):
         model = Task
         fields = "__all__"
         read_only_fields = [
+            "draft_at",
             "awaiting_approval_at",
             "pending_at",
             "in_progress_at",

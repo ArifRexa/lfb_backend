@@ -1515,6 +1515,25 @@ def compute_estimation_signals_task(self):
 
 
 @shared_task(
+    name="ai_agents.aggregate_task_plan_feedback",
+    bind=True,
+    max_retries=2,
+    default_retry_delay=300,
+)
+def aggregate_task_plan_feedback_task(self):
+    """Throttle A12: weekly TaskPlanFeedback aggregation by project_type."""
+    from ai_agents.services.task_plan_learning import persist_learning_snapshots
+
+    result = persist_learning_snapshots()
+    logger.info(
+        "Task plan learning snapshots — upserted=%s removed=%s",
+        result["upserted"],
+        result["removed"],
+    )
+    return result
+
+
+@shared_task(
     name="ai_agents.run_utilization_overload_scan",
     bind=True,
     max_retries=2,

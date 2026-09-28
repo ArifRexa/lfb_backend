@@ -72,6 +72,7 @@ class TaskStatusChoices(models.TextChoices):
     COMPLETED = "completed", "Completed"  # fully done and approved
     CANCELLED = "cancelled", "Cancelled"  # task intentionally cancelled
     ARCHIVED = "archived", "Archived"  # finalized and stored
+    DRAFT = "draft", "Draft"  # task is in draft state
 
     @classmethod
     def get_role_status_mapping(cls):
@@ -400,18 +401,19 @@ class TaskTypeChoices(models.TextChoices):
     Routing category for a task. Drives automatic assignee selection via route_task().
     Null on existing tasks — routing only fires when task_type is explicitly set.
     """
-    PRODUCTION   = "production",   "Production"
-    PHOTOGRAPHY  = "photography",  "Photography"
-    VIDEO_EDIT   = "video_edit",   "Video Edit"
-    WAREHOUSE    = "warehouse",    "Warehouse"
-    DESIGN       = "design",       "Design"
-    SOCIAL_POST  = "social_post",  "Social Post"
-    SYSTEM       = "system",       "System"
+
+    PRODUCTION = "production", "Production"
+    PHOTOGRAPHY = "photography", "Photography"
+    VIDEO_EDIT = "video_edit", "Video Edit"
+    WAREHOUSE = "warehouse", "Warehouse"
+    DESIGN = "design", "Design"
+    SOCIAL_POST = "social_post", "Social Post"
+    SYSTEM = "system", "System"
 
 
 class TaskComplexityChoices(models.TextChoices):
-    SIMPLE  = "simple",  "Simple"
-    MEDIUM  = "medium",  "Medium"
+    SIMPLE = "simple", "Simple"
+    MEDIUM = "medium", "Medium"
     COMPLEX = "complex", "Complex"
 
 

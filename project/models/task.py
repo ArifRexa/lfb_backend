@@ -121,6 +121,7 @@ class Task(ModelMixin, Timer):
     _old_assignee = None
     _old_status = None
     _old_due_at = None
+    _old_is_billable = None
 
     class AISuggestionStatus(models.TextChoices):
         NONE = "none", "None"
@@ -134,6 +135,7 @@ class Task(ModelMixin, Timer):
             self._old_assignee = self.assignee
             self._old_status = self.status
             self._old_due_at = self.due_at
+            self._old_is_billable = self.is_billable
             self._old_parent_id = self.parent_id
             self._old_production_stage = self.production_stage
 
@@ -232,6 +234,7 @@ class Task(ModelMixin, Timer):
     )
 
     # --- Timestamp fields for each major state ---
+    draft_at = models.DateTimeField(null=True, blank=True)
     awaiting_approval_at = models.DateTimeField(null=True, blank=True)
     pending_at = models.DateTimeField(null=True, blank=True)
     in_progress_at = models.DateTimeField(null=True, blank=True)
@@ -734,6 +737,8 @@ class TaskStatusTracking(ModelMixin):
     )
     old_due_at = models.DateTimeField(null=True, blank=True)
     new_due_at = models.DateTimeField(null=True, blank=True)
+    old_is_billable = models.BooleanField(null=True, blank=True)
+    new_is_billable = models.BooleanField(null=True, blank=True)
 
 
 class TaskRecurrence(ModelMixin):

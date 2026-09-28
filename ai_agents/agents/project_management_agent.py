@@ -97,6 +97,9 @@ from ai_agents.tools.catalog_tools import (
 from ai_agents.tools.client_inventory_tools import GetClientInventoryTool
 from ai_agents.tools.client_portal_tools import GetTaskProgressTool, GetRecentActivityTool
 from ai_agents.tools.client_write_tools import RequestRevisionTool
+from ai_agents.tools.workload_sensitivity_apply_tools import (
+    ApplyWorkloadSensitivityRecommendationTool,
+)
 from ai_agents.tools.workload_sensitivity_tools import AnalyzeWorkloadSensitivityTool
 
 logger = logging.getLogger(__name__)
@@ -203,6 +206,7 @@ class ProjectManagementAgent:
             SearchProjectEmailsTool(),
             # Workload sensitivity (A14 — B20 read-only wrapper)
             AnalyzeWorkloadSensitivityTool(),
+            ApplyWorkloadSensitivityRecommendationTool(),
         ] + get_handoff_tools_for_agent(self.agent_name)
 
     def _get_system_prompt(self, state: dict) -> str:

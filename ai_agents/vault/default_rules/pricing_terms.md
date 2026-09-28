@@ -21,6 +21,19 @@ tags: [skill, rules, pricing, terms]
 | Medium ($8K–$12K) | 50% kickoff / 50% final delivery |
 | Large ($28K–$32K) | 30% kickoff / 30% asset delivery / 40% system rollout |
 
+Use these splits **only** when the interview `billing_model` is **project** (fixed fee). Do not use milestone kickoff/deposit language for other billing models.
+
+## Payment by Billing Model (interview `billing_model`)
+
+| Model | Payment language |
+|-------|------------------|
+| **project** | Fixed-fee project; apply the project-size payment schedule above (use quote total when available). |
+| **retainer** | Monthly retainer invoiced at period start; unused hours do not roll over; overage out-of-scope unless agreed (typically $200/hr). |
+| **hourly** | Time and materials at agreed rates; invoiced monthly (or as agreed); estimates non-binding. |
+| **hybrid** | Monthly retainer plus separately quoted project add-ons; retainer rollover rules apply; add-ons may use fixed-fee milestones. |
+
+When interview context includes `Billing model: …`, the **terms** section payment paragraph must match that model exactly.
+
 ## Standard Terms (Always Included)
 - Out-of-scope work billed at **$200/hr** with prior approval.
 - Scope changes flagged within **24 hours** of request.

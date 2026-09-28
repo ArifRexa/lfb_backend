@@ -150,3 +150,111 @@ class FirefliesContextExecutionTests(TestCase):
         self.assertEqual(result["skipped_count"], 1)
         self.injection.refresh_from_db()
         self.assertEqual(self.injection.status, FirefliesContextInjectionStatus.SKIPPED)
+
+    def test_add_to_project_notes_updates_brief_and_description(self):
+        self.project.description = "Existing summary"
+        self.project.brief = "<p>Existing brief</p>"
+        self.project.save(update_fields=["description", "brief", "updated_at"])
+        self.injection.extracted_items = [
+            {
+                "item_id": "item-notes-1",
+                "statement": "Client approved the mockups",
+                "speaker": "PM",
+                "timestamp": "12:00",
+                "action_type": "information",
+                "routing_group": "current_target",
+                "matched_object": {
+                    "app_label": "project",
+                    "content_type": "project",
+                    "object_id": self.project.id,
+                    "display_name": "Exec Project",
+                    "entity_type_label": "Project",
+                    "confidence": 0.9,
+                    "confidence_tier": "high",
+                },
+                "match_candidates": [
+                    {
+                        "app_label": "project",
+                        "content_type": "project",
+                        "object_id": self.project.id,
+                        "display_name": "Exec Project",
+                        "entity_type_label": "Project",
+                        "confidence": 0.9,
+                        "confidence_tier": "high",
+                    },
+                ],
+                "proposed_actions": [
+                    {
+                        "action_key": "add_to_project_notes",
+                        "label": "Add to project notes",
+                        "is_default": True,
+                    },
+                    {"action_key": "skip", "label": "Skip"},
+                ],
+            },
+        ]
+        self.injection.save(update_fields=["extracted_items", "updated_at"])
+
+        result = FirefliesContextExecutionService.apply_injection(
+            self.injection,
+            user=self.staff,
+            selections=[
+                {
+                    "item_id": "item-notes-1",
+                    "action_key": "add_to_project_notes",
+                    "matched_object": {
+                        "app_label": "project",
+                        "content_type": "project",
+                        "object_id": self.project.id,
+                    },
+                },
+            ],
+        )
+        self.assertEqual(result["applied_count"], 1)
+        self.project.refresh_from_db()
+        self.assertIn("[Fireflies meeting:", self.project.description)
+        self.assertIn("Client approved the mockups", self.project.description)
+        self.assertIn("<strong>Fireflies context</strong>", self.project.brief)
+        self.assertIn("Client approved the mockups", self.project.brief)
+        self.assertTrue(
+            result["applied"][0]["result"].get("brief_changed"),
+        )
+        self.assertTrue(
+            result["applied"][0]["result"].get("description_changed"),
+        )
+
+    def test_add_to_project_notes_without_matched_object_uses_injection_target(self):
+        self.injection.extracted_items = [
+            {
+                "item_id": "item-notes-2",
+                "statement": "Timeline moved to Q2",
+                "speaker": "Client",
+                "timestamp": "3:00",
+                "action_type": "information",
+                "routing_group": "current_target",
+                "proposed_actions": [
+                    {
+                        "action_key": "add_to_project_notes",
+                        "label": "Add to project notes",
+                        "is_default": True,
+                    },
+                    {"action_key": "skip", "label": "Skip"},
+                ],
+            },
+        ]
+        self.injection.save(update_fields=["extracted_items", "updated_at"])
+
+        result = FirefliesContextExecutionService.apply_injection(
+            self.injection,
+            user=self.staff,
+            selections=[
+                {
+                    "item_id": "item-notes-2",
+                    "action_key": "add_to_project_notes",
+                },
+            ],
+        )
+        self.assertEqual(result["applied_count"], 1)
+        self.project.refresh_from_db()
+        self.assertIn("Timeline moved to Q2", self.project.description)
+        self.assertIn("Fireflies context", self.project.brief)

@@ -23,6 +23,7 @@ class InvoiceFilterSet(BaseModelFilterSet):
 
     status = filters.BaseCSVFilter(field_name="status", lookup_expr="in")
     client = filters.BaseCSVFilter(method='filter_client')
+    company = filters.NumberFilter(field_name="client__company_id")
     overdues_invoice = filters.BooleanFilter(method="filter_overdues_invoice")
 
     def filter_client(self, queryset, name, value):
@@ -52,6 +53,7 @@ class InvoiceFilterSet(BaseModelFilterSet):
         model = Bill
         fields = [
             "client",
+            "company",
             "project",
             "order",
             "status",

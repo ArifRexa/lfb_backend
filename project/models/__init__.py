@@ -4,20 +4,21 @@ from .catalog import (
     MerchItem,
     WorkType,
 )
+from .handoff import HandoffChecklist
 from .opportunity import Opportunity
 from .project import (
     MerchandiseOrder,
     MerchandiseOrderManager,
     Project,
+    ProjectAdditionalFee,
     ProjectAsset,
     ProjectMerchItem,
     ProjectModelManager,
     ProjectProposal,
     ProjectStatusTracking,
 )
-from .handoff import HandoffChecklist
+from .project_stage import ProjectStage, ProjectStageTemplate
 from .proposal_version import ProposalVersion
-from .task_plan_feedback import TaskPlanFeedback
 from .task import (
     SubTask,
     SubTaskManager,
@@ -30,6 +31,7 @@ from .task import (
     TaskStatusTracking,
     TimeTracker,
 )
+from .task_plan_feedback import TaskPlanFeedback
 
 __all__ = [
     # Catalog models/utilities
@@ -49,7 +51,10 @@ __all__ = [
     "ProjectMerchItem",
     "ProjectModelManager",
     "ProjectProposal",
+    "ProjectStage",
+    "ProjectStageTemplate",
     "ProjectStatusTracking",
+    "ProjectAdditionalFee",
     # Proposal versioning
     "ProposalVersion",
     # Plan feedback

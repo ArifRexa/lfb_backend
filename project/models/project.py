@@ -1,30 +1,27 @@
-from django.core.validators import MaxValueValidator, MinValueValidator
-from django.db.models import F
-from client.constants import ClientBillingTypeChoices, ClientRevenueTypeChoices
-from project.constants import ShippingMethodChoices
+import re
 from decimal import Decimal
 from typing import Any
 
 from django.contrib.contenttypes.fields import GenericRelation
+from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models, transaction
-
+from django.db.models import F
 from django.utils import timezone
 
-
 from app.utils.mixins.models import ModelManager, ModelMixin, NameModelMixin
-from library.models import Asset
+from client.constants import ClientBillingTypeChoices, ClientRevenueTypeChoices
 from library.constants import FileTypeChoices
-
-from project.models import DecorationMethod, MerchItem, WorkType, DeliveryMethod
-from project.constants import ProjectStatusChoices, TaskStatusChoices
-from user.constants import UserRoleChoices
+from library.models import Asset
 from project.constants import (
+    OpportunityTypeChoices,
     ProjectComplexityChoices,
     ProjectProposalStatusChoices,
-    OpportunityTypeChoices,
+    ProjectStatusChoices,
+    ShippingMethodChoices,
+    TaskStatusChoices,
 )
-import re
-
+from project.models import DecorationMethod, DeliveryMethod, MerchItem, WorkType
+from user.constants import UserRoleChoices
 
 USER_MODEL = "user.User"
 
@@ -132,6 +129,16 @@ class Project(ModelMixin):
     billed_at = models.DateTimeField(blank=True, null=True)
     paid_at = models.DateTimeField(blank=True, null=True)
 
+    current_stage = models.ForeignKey(
+        "project.ProjectStage",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="projects",
+        editable=False,
+        help_text="The current stage of the project",
+    )
+
     assignees = models.ManyToManyField(
         to=USER_MODEL, related_name="project_assignees", blank=True
     )
@@ -202,7 +209,9 @@ class Project(ModelMixin):
     hourly_rate = models.DecimalField(
         max_digits=16, decimal_places=3, default=Decimal(0)
     )
-    order = models.PositiveIntegerField(default=0, help_text="Order of the project in the list")
+    order = models.PositiveIntegerField(
+        default=0, help_text="Order of the project in the list"
+    )
     objects: ProjectModelManager = ProjectModelManager()
 
     def generate_code(self):

@@ -44,6 +44,7 @@ from ai_agents.schemas.bravo_response import (
     parse_bravo_reply,
     serialize_for_frame,
 )
+from ai_agents.services.project_creator import build_upload_prompt_payload
 from ai_agents.session.business_manager import BusinessSessionManager
 from ai_agents.tools._scope import (
     is_client,
@@ -1864,6 +1865,9 @@ class AgentOrchestrator:
                 done_data["project_id"] = project_result["project_id"]
                 done_data["project_code"] = project_result["project_code"]
                 done_data["project_name"] = project_result.get("project_name", "")
+                done_data["client_has_design_file"] = project_result.get(
+                    "client_has_design_file", False
+                )
                 done_data["project_created"] = True
                 done_reason = "project_created"
             else:
@@ -2080,11 +2084,13 @@ class AgentOrchestrator:
                 }
             )
             await self.callbacks.on_upload_prompt(
-                {
-                    "project_id": done_data["project_id"],
-                    "content_type": "project.project",
-                    "message": "Would you like to upload any reference files or images for this project?",
-                }
+                build_upload_prompt_payload(
+                    done_data["project_id"],
+                    project_code=done_data.get("project_code"),
+                    client_has_design_file=bool(
+                        done_data.get("client_has_design_file")
+                    ),
+                )
             )
 
         # --- Bravo Brain hand-back (Phase 2 chaining) ---

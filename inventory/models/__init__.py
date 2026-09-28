@@ -950,3 +950,24 @@ class FinishedProduct(Product):
 
     class Meta:
         proxy = True
+
+
+class FinishedProductService(ModelMixin):
+    product = models.ForeignKey(
+        FinishedProduct,
+        on_delete=models.CASCADE,
+        related_name="finished_product_services",
+    )
+    service = models.ForeignKey(
+        "purchase_order.VendorService",
+        on_delete=models.CASCADE,
+        related_name="finished_product_services",
+    )
+    ordering = models.PositiveIntegerField(
+        default=0,
+        help_text="the ordering the services to be performed on the blank product",
+    )
+
+    class Meta:
+        unique_together = ("product", "service")
+        ordering = ["ordering", "id"]

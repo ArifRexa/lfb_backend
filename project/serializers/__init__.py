@@ -1,17 +1,25 @@
 from .project import (
     MerchandiseOrderSerializer,
-    ProjectClientAttentionQuoteSerializer,
-    ProjectClientAttentionTaskSerializer,
+    ProjectAdditionalFeeSerializer,
     ProjectAssetSerializer,
     ProjectCalendarSerializer,
+    ProjectClientAttentionQuoteSerializer,
+    ProjectClientAttentionTaskSerializer,
     ProjectMiniSerializer,
     ProjectNeedAttentionOfClientSerializer,
+    ProjectOrderRowSerializer,
     ProjectProposalSerializer,
     ProjectSerializer,
     ProjectStatusTrackingSerializer,
     ProjectStatusUpdateSerializer,
-    ProjectAdditionalFeeSerializer,
-    ProjectOrderRowSerializer,
+)
+from .project_stage import (
+    ProjectStageSerializer,
+    ProjectStageTemplateSerializer,
+)
+from .section import (
+    SectionMiniSerializer,
+    SectionSerializer,
 )
 from .task import (
     AcceptAISuggestionSerializer,
@@ -21,19 +29,15 @@ from .task import (
     TaskAssetSerializer,
     TaskAssignmentSerializer,
     TaskCommentSerializer,
+    TaskMiniSerializer,
+    TaskOrderRowSerializer,
+    TaskRecurrenceInstanceSerializer,
+    TaskRecurrencePreviewSerializer,
+    TaskRecurrenceSerializer,
     TaskRevisionDescriptionSerializer,
     TaskRevisionSerializer,
     TaskSerializer,
     TaskUpdateStatusSerializer,
-    TaskMiniSerializer,
-    TaskOrderRowSerializer,
-    TaskRecurrenceSerializer,
-    TaskRecurrencePreviewSerializer,
-    TaskRecurrenceInstanceSerializer,
-)
-from .section import (
-    SectionSerializer,
-    SectionMiniSerializer,
 )
 from .task_plan_feedback import (
     TaskPlanFeedbackBulkCreateSerializer,
@@ -62,6 +66,9 @@ __all__ = [
     "ProjectStatusUpdateSerializer",
     "ProjectTaskImportSerializer",
     "ProjectOrderRowSerializer",
+    # Project stages
+    "ProjectStageSerializer",
+    "ProjectStageTemplateSerializer",
     # Task serializers
     "AcceptAISuggestionSerializer",
     "ClientWiseTaskSerializer",

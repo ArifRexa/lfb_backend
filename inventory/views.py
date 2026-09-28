@@ -20,6 +20,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 from urllib3 import util
 
+from app.utils.filters import client_company_audience_lookups
 from app.utils.pagination import (
     ProductVariantCursorPagination,
     StandardCursorPagination,
@@ -33,6 +34,7 @@ from inventory.constants import (
 )
 from inventory.filters import (
     FinishedProductFilterSet,
+    FinishedProductServiceFilterSet,
     InventoryLocationFilterSet,
     InventoryReservationFilterSet,
     ProductFilterSet,
@@ -48,14 +50,17 @@ from inventory.integration.shopify import (
 from inventory.integration.shopify.services import ShopifyInventoryService
 from inventory.models import (
     FinishedProduct,
+    FinishedProductService,
     InventoryLocation,
     InventoryReservation,
     Location,
     Product,
     ShopifyLocation,
 )
+from inventory.permissions import FinishedProductServicePermission
 from inventory.serializers import (
     FinishedProductSerializer,
+    FinishedProductServiceSerializer,
     IncomingReservationAcceptSerializer,
     InventoryLocationSerializer,
     InventoryReservationSerializer,
@@ -943,7 +948,9 @@ def _alias_finished_product_ordering(qs):
 class FinishedProductViewSet(BaseModelViewSet, ExportMixin):
     serializer_class = FinishedProductSerializer
     queryset = _alias_finished_product_ordering(
-        FinishedProduct.objects.prefetch_related("inventory_locations")
+        FinishedProduct.objects.select_related("parent", "parent__parent").prefetch_related(
+            "inventory_locations"
+        )
     )
     action_querysets = {
         "list": _alias_finished_product_ordering(FinishedProduct.objects).only(
@@ -1070,3 +1077,28 @@ class FinishedProductViewSet(BaseModelViewSet, ExportMixin):
             ],
             filename=f"Finished Products {timezone.now()}",
         )
+
+
+class FinishedProductServiceViewSet(BaseModelViewSet):
+    """Ordered vendor services attached to a finished product.
+
+    Staff manage the links; clients and company roles get read-only access to
+    services on their own products. Filtering by ``?product=123`` returns that
+    product's services in ``ordering`` sequence.
+    """
+
+    queryset = FinishedProductService.objects.select_related(
+        "product", "service", "service__vendor"
+    ).order_by("product_id", "ordering", "id")
+    serializer_class = FinishedProductServiceSerializer
+    filterset_class = FinishedProductServiceFilterSet
+    permission_classes = [IsAuthenticated, FinishedProductServicePermission]
+    search_fields = [
+        "product__name",
+        "product__sku",
+        "service__name",
+        "service__vendor__name",
+    ]
+    ordering = ["product_id", "ordering", "id"]
+    audience_lookups = client_company_audience_lookups("product__client")
+

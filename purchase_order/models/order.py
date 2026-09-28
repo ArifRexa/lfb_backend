@@ -340,8 +340,8 @@ class OrderItem(ModelMixin):
     client_order_item = models.ForeignKey(
         "client.OrderItem",
         on_delete=models.CASCADE,
-        # null=True,
-        # blank=True,
+        null=True,
+        blank=True,
         help_text="Client order item for which the product is procured.",
         related_name="purchase_order_items",
     )

@@ -219,6 +219,8 @@ class ClientUserListSerializer(BaseModelSerializer):
             "service_markup_value",
             "service_markup_type",
             "revenue_type",
+            "billing_type",
+            "retainer_amount",
             "client_profile",
         ]
         ignore_always_exclude_fields = ["is_active"]

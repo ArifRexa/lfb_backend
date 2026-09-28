@@ -37,6 +37,24 @@ MATCHABLE_MODELS = {
     ("social", "concept"): Concept,
 }
 
+ENTITY_TYPE_LABELS: dict[tuple[str, str], str] = {
+    ("project", "project"): "Project",
+    ("project", "task"): "Task",
+    ("client", "order"): "Client Order (CO)",
+    ("quoting", "proposal"): "Proposal",
+    ("ai_agents", "badge"): "Badge",
+    ("purchase_order", "order"): "Purchase Order",
+    ("social", "contentitem"): "Content Item",
+    ("social", "concept"): "Concept",
+}
+
+
+def entity_type_label_for(app_label: str, content_type: str) -> str:
+    key = (app_label, content_type)
+    if key in ENTITY_TYPE_LABELS:
+        return ENTITY_TYPE_LABELS[key]
+    return content_type.replace("_", " ").title()
+
 
 @dataclass(frozen=True)
 class ObjectCandidate:
@@ -54,6 +72,10 @@ class ObjectCandidate:
             "content_type": self.content_type,
             "object_id": self.object_id,
             "display_name": self.display_name,
+            "entity_type_label": entity_type_label_for(
+                self.app_label,
+                self.content_type,
+            ),
             "confidence": round(self.score, 3),
             "confidence_tier": tier,
         }
@@ -603,4 +625,32 @@ class FirefliesContextMatchingService:
         for keyword, hint in hints.items():
             if keyword in text:
                 return hint
+        return None
+
+    @classmethod
+    def resolve_project(cls, injection, matched_object: dict | None) -> Project | None:
+        """Resolve a Project for context actions from match or injection target."""
+        if matched_object:
+            if matched_object.get("content_type") == "project":
+                return Project.objects.filter(pk=matched_object["object_id"]).first()
+            if matched_object.get("content_type") == "task":
+                task = Task.objects.filter(pk=matched_object["object_id"]).first()
+                return task.project if task else None
+        target = injection.target_object
+        if isinstance(target, Project):
+            return target
+        if isinstance(target, Task):
+            return target.project
+        if isinstance(target, ClientOrder):
+            return target.project
+        if isinstance(target, Badge):
+            parent = target.parent_object
+            if isinstance(parent, Project):
+                return parent
+            if isinstance(parent, Task):
+                return parent.project
+        meta = injection.metadata or {}
+        project_id = (meta.get("scope") or {}).get("project_id")
+        if project_id:
+            return Project.objects.filter(pk=project_id).first()
         return None

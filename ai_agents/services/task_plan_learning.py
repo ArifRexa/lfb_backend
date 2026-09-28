@@ -11,6 +11,8 @@ from typing import Any
 
 from django.conf import settings
 
+from django.utils import timezone
+
 from project.constants import TaskPlanFeedbackActionChoices
 from project.models import TaskPlanFeedback
 
@@ -25,6 +27,34 @@ MIN_FEEDBACK_ROWS_PER_PROJECT_TYPE: int = _min_feedback_rows()
 def _normalize_project_type(raw: str | None) -> str:
     value = (raw or "").strip().lower()
     return value or "other"
+
+
+def persist_learning_snapshots(aggregates: dict[str, dict[str, Any]] | None = None) -> dict[str, int]:
+    """
+    Upsert TaskPlanLearningSnapshot rows from live aggregates (A12 periodic job).
+    """
+    from ai_agents.models import TaskPlanLearningSnapshot
+
+    if aggregates is None:
+        aggregates = aggregate_feedback_by_project_type()
+    now = timezone.now()
+    upserted = 0
+    for ptype, data in aggregates.items():
+        actions = dict(data.get("actions") or {})
+        TaskPlanLearningSnapshot.objects.update_or_create(
+            project_type=ptype,
+            defaults={
+                "feedback_count": int(data.get("count") or 0),
+                "actions": dict(actions),
+                "sample_reasons": list(data.get("sample_reasons") or []),
+                "aggregated_at": now,
+            },
+        )
+        upserted += 1
+    stale = TaskPlanLearningSnapshot.objects.exclude(project_type__in=aggregates.keys())
+    removed = stale.count()
+    stale.delete()
+    return {"upserted": upserted, "removed": removed}
 
 
 def aggregate_feedback_by_project_type() -> dict[str, dict[str, Any]]:
@@ -54,8 +84,10 @@ def build_planner_learning_context(project_type: str | None) -> str:
     Returns empty string when below MIN_FEEDBACK_ROWS_PER_PROJECT_TYPE.
     """
     ptype = _normalize_project_type(project_type)
-    aggregates = aggregate_feedback_by_project_type()
-    data = aggregates.get(ptype)
+    data = _snapshot_for_project_type(ptype)
+    if data is None:
+        aggregates = aggregate_feedback_by_project_type()
+        data = aggregates.get(ptype)
     if not data or data["count"] < _min_feedback_rows():
         return ""
 
@@ -82,3 +114,18 @@ def build_planner_learning_context(project_type: str | None) -> str:
         "Apply these patterns when ordering tasks, choosing assignees, and setting estimates."
     )
     return "\n".join(lines)
+
+
+def _snapshot_for_project_type(project_type: str) -> dict[str, Any] | None:
+    """Prefer pre-aggregated snapshot (A12 Celery); fall back to live query."""
+    from ai_agents.models import TaskPlanLearningSnapshot
+
+    row = TaskPlanLearningSnapshot.objects.filter(project_type=project_type).first()
+    if not row:
+        return None
+    actions = row.actions or {}
+    return {
+        "count": row.feedback_count,
+        "actions": Counter(actions),
+        "sample_reasons": list(row.sample_reasons or []),
+    }

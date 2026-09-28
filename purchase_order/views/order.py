@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.db.models import (
     Case,
     CharField,
@@ -21,13 +22,15 @@ from rest_framework.parsers import FormParser, MultiPartParser
 from app.utils.views import BaseModelViewSet, ExportMixin
 from purchase_order.filters import OrderFilterSet, OrderVendorServiceFilterSet
 from purchase_order.integrations.ssactivewear import SSActiveWearIntegration
-from purchase_order.models import Order, OrderItem, OrderVendorService
+from purchase_order.models import Order, OrderItem, OrderVendorService, Vendor
 from purchase_order.serializers import OrderSerializer
 from purchase_order.serializers.order import (
     LINE_VENDOR_SERVICES_PREFETCH_TO_ATTR,
     ListOrderSerializer,
     OrderReceiveShipmentSerializer,
     OrderVendorServiceSerializer,
+    PurchaseOrderPDFExtractionSerializer,
+    PurchaseOrderPDFUploadSerializer,
 )
 from purchase_order.services.invoice_matching import InvoiceMatchingService
 
@@ -70,6 +73,7 @@ class OrderViewSet(BaseModelViewSet, ExportMixin):
     action_serializers = {
         "list": ListOrderSerializer,
         "receive_shipment": OrderReceiveShipmentSerializer,
+        "create_purchase_order_from_pdf": PurchaseOrderPDFUploadSerializer,
     }
     action_querysets = {
         "list": Order.objects.select_related("vendor", "task", "task__project").all()
@@ -92,6 +96,83 @@ class OrderViewSet(BaseModelViewSet, ExportMixin):
         "task": "task__name",
         "project": "task__project__name",
     }
+
+    @extend_schema(
+        summary="Extract purchase order items from a vendor PDF",
+        description=(
+            "Upload a vendor PDF using vendors_order_items. Extracts the "
+            "PO as a string, bill-to address, ship-to address, and product "
+            "rows. Includes vendor when the extracted "
+            "name matches a Vendor in the database. Each row includes "
+            "matched_product when its SKU exists in inventory."
+        ),
+        request={"multipart/form-data": PurchaseOrderPDFUploadSerializer},
+        responses={200: PurchaseOrderPDFExtractionSerializer},
+    )
+    @decorators.action(
+        detail=False,
+        methods=["post"],
+        url_path="create-purchase-order-from-pdf",
+        parser_classes=[MultiPartParser, FormParser],
+    )
+    def create_purchase_order_from_pdf(self, request, *args, **kwargs):
+        from ai_agents.tools.vendor_order_tools import (
+            ExtractVendorOrderPDFTool,
+            VendorOrderExtractionError,
+        )
+        from inventory.models import Product
+        from inventory.serializers import MiniProductSerializer
+        from purchase_order.serializers.vendor import VendorMiniSerializer
+
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        if not getattr(settings, "OPENAI_API_KEY", None):
+            return response.Response(
+                {
+                    "detail": (
+                        "PDF extraction is unavailable: OPENAI_API_KEY is not configured."
+                    )
+                },
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
+
+        uploaded_file = serializer.validated_data["vendors_order_items"]
+        try:
+            extraction = ExtractVendorOrderPDFTool().invoke(
+                {"pdf_content": uploaded_file.read()}
+            )
+        except VendorOrderExtractionError as exc:
+            return response.Response(
+                {"detail": str(exc)}, status=status.HTTP_502_BAD_GATEWAY
+            )
+
+        items = extraction.get("items") or []
+        skus = [item["sku"] for item in items if item.get("sku")]
+        products_by_sku = {
+            product.sku: product
+            for product in Product.objects.filter(sku__in=skus)
+        }
+        for item in items:
+            product = products_by_sku.get(item.get("sku"))
+            item["matched_product"] = (
+                MiniProductSerializer(product, context={"request": request}).data
+                if product
+                else None
+            )
+
+        vendor_name = (extraction.pop("vendor_name", None) or "").strip()
+        vendor = (
+            Vendor.objects.filter(name__icontains=vendor_name).first()
+            if vendor_name
+            else None
+        )
+        extraction["vendor"] = (
+            VendorMiniSerializer(vendor, context={"request": request}).data
+            if vendor
+            else None
+        )
+
+        return response.Response(extraction)
 
     @decorators.action(detail=False, methods=["get"], url_path="export/xlsx")
     def export_xlsx(self, request):

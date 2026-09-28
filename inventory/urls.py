@@ -2,6 +2,7 @@ from django.urls import path
 from rest_framework.routers import DefaultRouter
 
 from inventory.views import (
+    FinishedProductServiceViewSet,
     FinishedProductViewSet,
     InventoryLocationViewSet,
     InventoryReservationViewSet,
@@ -18,6 +19,11 @@ router = DefaultRouter()
 router.register("products", ProductViewSet, basename="product")
 router.register(
     "finished-products", FinishedProductViewSet, basename="finished_product"
+)
+router.register(
+    "finished-product-services",
+    FinishedProductServiceViewSet,
+    basename="finished_product_service",
 )
 router.register("locations", InventoryLocationViewSet, basename="location")
 router.register("reservations", InventoryReservationViewSet, basename="reservation")

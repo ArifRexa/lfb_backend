@@ -7,6 +7,7 @@ from django_filters import filters
 from app.utils.filters import BaseModelFilterSet
 from inventory.models import (
     FinishedProduct,
+    FinishedProductService,
     InventoryLocation,
     InventoryReservation,
     Product,
@@ -24,8 +25,8 @@ class ProductFilterSet(BaseModelFilterSet):
         if value is None:
             return queryset
         if value:
-            return queryset.filter(aggregated_total_quantity__gt=0)
-        return queryset.filter(aggregated_total_quantity__lte=0)
+            return queryset.filter(available_quantity__gt=0)
+        return queryset.filter(available_quantity__lte=0)
 
     def filter_client(self, queryset, name, value):
         if not value:
@@ -109,10 +110,28 @@ class FinishedProductFilterSet(BaseModelFilterSet):
             return queryset.filter(Q(client=value) | Q(company__users=value))
 
     client = filters.NumberFilter(method="filter_client")
+    has_stock = filters.BooleanFilter(method="filter_has_stock")
+
+    def filter_has_stock(self, queryset, name, value):
+        if value is None:
+            return queryset
+        if value:
+            return queryset.filter(available_quantity__gt=0)
+        return queryset.filter(available_quantity__lte=0)
 
     class Meta:
         model = FinishedProduct
-        fields = ["parent", "client", "is_active"]
+        fields = ["parent", "client", "is_active", "company"]
+
+
+class FinishedProductServiceFilterSet(BaseModelFilterSet):
+    product = filters.BaseCSVFilter(field_name="product", lookup_expr="in")
+    service = filters.BaseCSVFilter(field_name="service", lookup_expr="in")
+    is_active = filters.BooleanFilter()
+
+    class Meta:
+        model = FinishedProductService
+        fields = ["product", "service", "is_active"]
 
 
 class InventoryLocationFilterSet(BaseModelFilterSet):

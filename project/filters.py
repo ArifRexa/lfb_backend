@@ -20,9 +20,16 @@ from project.constants import (
     ProjectStatusChoices,
     TaskStatusChoices,
 )
-from project.models import Project, ProjectProposal, Task, TaskAsset
+from project.models import (
+    Project,
+    ProjectAdditionalFee,
+    ProjectProposal,
+    ProjectStage,
+    ProjectStageTemplate,
+    Task,
+    TaskAsset,
+)
 from project.models.catalog import DecorationMethod, MerchItem, WorkType
-from project.models.project import ProjectAdditionalFee
 from project.models.task import Section, TimeTracker
 from project.task_vertical import VERTICAL_FILTER_CHOICES
 from user.models import User, UserRoleChoices
@@ -43,6 +50,7 @@ class ProjectFilterSet(BaseModelFilterSet):
         method="filter_by_status", choices=ProjectStatusChoices.choices
     )
     client = filters.BaseCSVFilter(field_name="client", lookup_expr="in")
+    company = filters.NumberFilter(field_name="client__company_id")
 
     def filter_proposal_status(self, queryset, name, value):
         return queryset.filter(proposal__status=value)
@@ -123,6 +131,7 @@ class ProjectFilterSet(BaseModelFilterSet):
         fields = [
             "status",
             "client",
+            "company",
             "exclude_pending",
             # "approaching_billing",
         ]
@@ -426,10 +435,11 @@ class TaskAssetFilterSet(BaseModelFilterSet):
 
 class ProjectProposalFilterSet(BaseModelFilterSet):
     is_action_required = filters.BooleanFilter(method="filter_is_action_required")
+    company = filters.NumberFilter(field_name="project__client__company_id")
 
     class Meta:
         model = ProjectProposal
-        fields = ["project"]
+        fields = ["project", "company"]
 
     def filter_is_action_required(self, queryset, name, value):
         """
@@ -486,6 +496,18 @@ class AdditionalFeeFilterSet(BaseModelFilterSet):
     class Meta:
         model = ProjectAdditionalFee
         fields = ["project"]
+
+
+class ProjectStageFilterSet(BaseModelFilterSet):
+    class Meta:
+        model = ProjectStage
+        fields = ["project", "is_shown"]
+
+
+class ProjectStageTemplateFilterSet(BaseModelFilterSet):
+    class Meta:
+        model = ProjectStageTemplate
+        fields = ["work_type"]
 
 
 class TimeTrackerFilterSet(BaseModelFilterSet):

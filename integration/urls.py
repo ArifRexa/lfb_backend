@@ -229,6 +229,11 @@ fireflies_urlpatterns = [
         FirefliesViewSet.as_view({"post": "resolve_intake"}),
         name="fireflies-resolve-intake",
     ),
+    path(
+        "fireflies/meetings/<str:meeting_id>/prospect-opportunity/",
+        FirefliesViewSet.as_view({"post": "prospect_opportunity"}),
+        name="fireflies-prospect-opportunity",
+    ),
     # Reprocess
     path(
         "fireflies/meetings/<str:meeting_id>/reprocess",

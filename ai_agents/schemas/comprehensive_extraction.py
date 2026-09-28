@@ -162,7 +162,10 @@ class ComprehensiveProjectExtraction(BaseModel):
 
     needs_shipping_address: bool = Field(
         default=False,
-        description="True if physical shipping address is needed (based on delivery_method.requires_address)"
+        description=(
+            "True only when the selected delivery method has requires_address=true "
+            "(e.g. ship to client). False for pickup and digital — not inferred from merchandise alone."
+        ),
     )
 
     shipping_name: Optional[str] = Field(None, description="Full name for shipping recipient")
@@ -198,6 +201,15 @@ class ComprehensiveProjectExtraction(BaseModel):
     file_formats_needed: Optional[str] = Field(
         None,
         description="File formats needed (PDF, PNG, AI, SVG, EPS, JPG, etc.)"
+    )
+
+    client_has_design_file: bool = Field(
+        default=False,
+        description=(
+            "True if the client said they already have artwork ready to upload "
+            "(e.g. design file, logo file). False if they need LFB to create art, "
+            "said they have no file, or never mentioned having a file."
+        ),
     )
 
     dimensions_or_size: Optional[str] = Field(
