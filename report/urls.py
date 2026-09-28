@@ -4,18 +4,13 @@ from report.views import (
     MerchSalesRestockReportViewSet,
     PipelineMetricsReportViewSet,
     VerticalProfitabilityReportViewSet,
-    WeeklyStatusReportViewSet,
 )
 
 app_name = "report"
 
 
 router = DefaultRouter()
-router.register(
-    r"weekly-status-reports",
-    WeeklyStatusReportViewSet,
-    basename="weekly-status-reports",
-)
+
 router.register(
     r"vertical-profitability",
     VerticalProfitabilityReportViewSet,
