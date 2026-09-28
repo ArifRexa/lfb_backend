@@ -32,6 +32,7 @@ from inventory.constants import shirt_size_order_whens, shirt_size_stripped_name
 from inventory.models import Product
 from library.constants import AssetTypeChoices, FileTypeChoices
 from library.models import Asset
+from project.constants import ProjectStatusChoices
 from project.models import Project, Task, TaskAsset
 from user.lookups import get_katie_user, get_will_user
 from user.models import ClientUser
@@ -453,6 +454,7 @@ def _get_restock_project(client: ClientUser) -> Project:
         restock_project = Project.objects.create(
             client=client,
             name=f"Restock: {client.name}",
+            status=ProjectStatusChoices.IN_PROGRESS,
         )
     return restock_project
 
