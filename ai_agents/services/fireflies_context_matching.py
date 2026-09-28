@@ -14,6 +14,9 @@ from difflib import SequenceMatcher
 from django.contrib.contenttypes.models import ContentType
 
 from ai_agents.models import Badge
+from ai_agents.services.fireflies_context_item_order import (
+    sort_extracted_items_newest_first,
+)
 from client.models import Order as ClientOrder
 from project.constants import TaskStatusChoices
 from project.models import Project, Task
@@ -148,16 +151,7 @@ class FirefliesContextMatchingService:
                 )
             enriched.append(enriched_item)
 
-        # Later timestamps first for conflicting statements (spec §6.1)
-        enriched.sort(
-            key=lambda i: (
-                i.get("timestamp_seconds") or 0,
-                i.get("timestamp") or "",
-            ),
-            reverse=True,
-        )
-
-        injection.extracted_items = enriched
+        injection.extracted_items = sort_extracted_items_newest_first(enriched)
         injection.save(update_fields=["extracted_items", "updated_at"])
         return len(enriched)
 
