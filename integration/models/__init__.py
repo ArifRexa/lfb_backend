@@ -2,31 +2,35 @@
 Integration app models.
 """
 
-from .slack import SlackAccount, SlackChannel, SlackMessage, ProjectSlackChannel
-from .gmail import (
-    ProcessingStatus,
-    GmailAccount,
-    GmailEmail,
-    BillingEmail,
-    ServiceAccountConfig,
-    EmailThread,
-    SenderClientMapping,
-    SenderProjectMapping,
-)
+from django.db import models
+
+from app.utils.mixins.models import ModelMixin
+
+from .extraction_feedback import ExtractionFeedback
 from .fireflies import FirefliesMeeting, MeetingAttachment
 from .fireflies_config import FirefliesUserConfig, ParticipantAlias
 from .fireflies_context import (
+    FirefliesContextInitiationSource,
     FirefliesContextInjection,
     FirefliesContextInjectionStatus,
-    FirefliesContextInitiationSource,
     FirefliesContextSuggestionDismissal,
     FirefliesMeetingIngestionSource,
     FirefliesMeetingParticipantIndex,
     MatchedEntityType,
     ParticipantMatchMethod,
 )
-from .toast import ToastSalesEmail, ToastItemMapping, DemandSignal
-from .extraction_feedback import ExtractionFeedback
+from .gmail import (
+    BillingEmail,
+    EmailThread,
+    GmailAccount,
+    GmailEmail,
+    ProcessingStatus,
+    SenderClientMapping,
+    SenderProjectMapping,
+    ServiceAccountConfig,
+)
+from .slack import ProjectSlackChannel, SlackAccount, SlackChannel, SlackMessage
+from .toast import DemandSignal, ToastItemMapping, ToastSalesEmail
 
 __all__ = [
     # Slack
@@ -64,3 +68,11 @@ __all__ = [
     # Learning
     "ExtractionFeedback",
 ]
+
+
+class WebhookRequestLog(ModelMixin):
+    url = models.URLField()
+    headers = models.JSONField(default=dict)
+    data = models.JSONField(default=dict)
+    error = models.TextField(blank=True, default="")
+    has_succeed = models.BooleanField(null=True, blank=True)
