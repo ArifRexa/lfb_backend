@@ -73,7 +73,10 @@ _SECTION_SPEC = (
     "- approach: { body } for how LFB will execute (phases / pillars)\\n"
     "- scope_of_work: { included, excluded } where both are plain text\\n"
     "- timeline: { intro, phases } where phases is an array of { name, range, description }\\n"
-    "- terms: { body } covering assumptions, payment, out-of-scope at $200/hr, lead times, IP"
+    "- terms: { body } covering assumptions, payment, out-of-scope at $200/hr, lead times, IP. "
+    "If interview context specifies a billing model (project / retainer / hourly / hybrid), "
+    "the payment paragraph must match that model — never use fixed-fee milestone splits "
+    "for retainer, hourly, or hybrid."
 )
 
 
